@@ -22,7 +22,7 @@ function stationCreateMap(container, center, zoom, editor = false) {
   map.on('load', () => {
     // 以來源圖層類型調整成深藍雷達風格，保留路名與圖資出處。
     map.getStyle().layers.forEach(layer => {
-      if (layer.type === 'background') map.setPaintProperty(layer.id,'background-color','#0c2a40');
+      if (layer.type === 'background') map.setPaintProperty(layer.id,'background-color','#081521');
       else if (layer.type === 'fill' && layer['source-layer'] === 'water') map.setPaintProperty(layer.id,'fill-color','#0c2a40');
       else if (layer.type === 'fill' && ['landcover','landuse','park'].includes(layer['source-layer'])) map.setPaintProperty(layer.id,'fill-color','#122737');
       else if (layer.type === 'line' && layer['source-layer'] === 'transportation') map.setPaintProperty(layer.id,'line-color','#354f6b');
