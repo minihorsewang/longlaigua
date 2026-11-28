@@ -106,6 +106,12 @@ for(const p of [[116.4,39.9],[121.47,31.23],[118.08,24.48]])assert.ok(!config.di
 clientContext.windows=config.displayWindows;
 const mask=vm.runInContext('stationDisplayMask(windows)',clientContext);
 assert.equal(mask.geometry.coordinates.length,config.displayWindows.length+1);
+clientContext.bounds=config.centerBounds;
+assert.equal(vm.runInContext('stationConstrainCenter(100,40,bounds).join(",")',clientContext),'117.9,26.6');
+assert.equal(vm.runInContext('stationConstrainCenter(121,24,bounds).join(",")',clientContext),'121,24');
+assert.equal(vm.runInContext('stationLabelFilter(null,windows)[0]',clientContext),'within');
+assert.equal(vm.runInContext('stationLabelFilter(["==",["get","class"],"city"],windows)[0]',clientContext),'all');
+for(const r of Object.values(config.regions))assert.ok(config.displayWindows.some(w=>insideWindow(r.center,w)) || r.name==='馬祖','離島入口座標應位於保留窗口');
 console.log('通過：臺灣與離島顯示窗口、其他城市遮罩與鏡頭範圍設定。');
 
 if(process.argv.includes('--preview')) {

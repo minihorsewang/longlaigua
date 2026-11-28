@@ -14,29 +14,43 @@ function stationCreateMap(container, center, zoom, editor = false) {
   if (!config || !window.maplibregl) throw new Error('地圖服務尚未載入，仍可使用站點清單，請稍後重試。');
   const map = new maplibregl.Map({container, style:config.styleUrl, center, zoom, minZoom:config.minZoom || 6, maxZoom:config.maxZoom || 19, maxBounds:config.maxBounds, renderWorldCopies:false, maxPitch:65, pitch:!editor && stationView.mode === '3d' ? 55 : 0, bearing:0});
   if (!editor) stationOverview(map, false);
+  map.on('moveend', () => {
+    const current = map.getCenter(); const bounded = stationConstrainCenter(current.lng,current.lat,config.centerBounds);
+    if (bounded[0] !== current.lng || bounded[1] !== current.lat) map.jumpTo({center:bounded});
+  });
   map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
   map.on('load', () => {
     // 以來源圖層類型調整成深藍雷達風格，保留路名與圖資出處。
     map.getStyle().layers.forEach(layer => {
-      if (layer.type === 'background') map.setPaintProperty(layer.id,'background-color','#081521');
+      if (layer.type === 'background') map.setPaintProperty(layer.id,'background-color','#0c2a40');
       else if (layer.type === 'fill' && layer['source-layer'] === 'water') map.setPaintProperty(layer.id,'fill-color','#0c2a40');
       else if (layer.type === 'fill' && ['landcover','landuse','park'].includes(layer['source-layer'])) map.setPaintProperty(layer.id,'fill-color','#122737');
       else if (layer.type === 'line' && layer['source-layer'] === 'transportation') map.setPaintProperty(layer.id,'line-color','#354f6b');
       else if (layer.type === 'symbol' && layer.layout?.['text-field']) {
         map.setPaintProperty(layer.id,'text-color','#c4d6e3');
         map.setPaintProperty(layer.id,'text-halo-color','#091622');
+        // 先過濾地名的座標，避免廈門等外部地名文字延伸進金門顯示窗口。
+        if (config.displayWindows?.length) map.setFilter(layer.id,stationLabelFilter(map.getFilter(layer.id),config.displayWindows));
       }
     });
     // 覆蓋底圖與地名，避免全台／3D 視角露出其他國家的地圖。
     // 各窗口保持不重疊，避免產生無效的 GeoJSON 洞。
     if (config.displayWindows?.length) {
       map.addSource('taiwan-display-mask',{type:'geojson',data:stationDisplayMask(config.displayWindows)});
-      map.addLayer({id:'taiwan-display-mask',type:'fill',source:'taiwan-display-mask',paint:{'fill-color':'#081521','fill-opacity':1,'fill-antialias':false}});
+      map.addLayer({id:'taiwan-display-mask',type:'fill',source:'taiwan-display-mask',paint:{'fill-color':'#0c2a40','fill-opacity':1,'fill-antialias':false}});
     }
   });
   let shown = false;
   map.on('error', () => { if (!shown) { shown = true; const el = document.getElementById('station-status'); if (el) el.textContent = '部分地圖資料暫時無法載入，仍可使用站點清單。'; } });
   return map;
+}
+function stationConstrainCenter(lng,lat,bounds) {
+  if (!bounds) return [lng,lat];
+  return [Math.max(bounds[0][0],Math.min(bounds[1][0],lng)),Math.max(bounds[0][1],Math.min(bounds[1][1],lat))];
+}
+function stationLabelFilter(original,windows) {
+  const within = ['within',{type:'MultiPolygon',coordinates:windows.map(ring => [ring])}];
+  return original ? ['all',original,within] : within;
 }
 function stationOverview(map, animate = true) {
   map.fitBounds(window.STATION_MAP_CONFIG.overviewBounds,{padding:24,bearing:0,pitch:stationView.mode === '3d' ? 55 : 0,duration:animate ? 600 : 0});
@@ -85,7 +99,7 @@ async function renderStationMap() {
   const root = document.getElementById('page-locations');
   root.innerHTML = `<div class="station-shell">
     <header class="station-heading"><div><span class="station-eyebrow">LUCKY STATIONS</span><h1>找一站，夾一點好運</h1><p>探索娃娃機場，看看大家分享的機台與影片。</p></div><div class="station-actions"><button class="btn btn-primary" id="station-share">分享機台</button><button class="btn btn-outline" id="station-mine">我的分享</button></div></header>
-    <div class="station-tools"><input id="station-search" type="search" placeholder="搜尋店名或完整地址" aria-label="搜尋店名或地址"><select id="station-county" aria-label="篩選縣市"><option value="">全部縣市</option></select><button class="btn btn-light" id="station-near">找附近</button><button class="btn btn-light" id="station-reset">看全台</button></div>
+    <div class="station-tools"><input id="station-search" type="search" placeholder="搜尋店名或完整地址" aria-label="搜尋店名或地址"><select id="station-county" aria-label="篩選縣市"><option value="">全部縣市</option></select><select id="station-region" aria-label="切換本島與離島"><option value="">本島與離島</option>${Object.entries(window.STATION_MAP_CONFIG.regions || {}).map(([key,r]) => `<option value="${key}">${stationEscape(r.name)}</option>`).join('')}</select><button class="btn btn-light" id="station-near">找附近</button><button class="btn btn-light" id="station-reset">看全台</button></div>
     <div class="station-mode" role="group" aria-label="地圖視角"><button type="button" data-station-mode="2d" aria-pressed="${stationView.mode === '2d'}">平面</button><button type="button" data-station-mode="3d" aria-pressed="${stationView.mode === '3d'}">3D</button><span>縮放看站點 · 3D 可旋轉，放大查看圖資涵蓋的立體建築</span></div>
     <p id="station-status" class="station-notice" role="status">正在讀取站點…</p>
     <div class="station-layout"><div id="station-map" class="station-map" role="region" aria-label="娃娃機站點地圖"></div><div id="station-list" class="station-list" aria-label="站點清單"></div></div>
@@ -99,8 +113,12 @@ async function renderStationMap() {
   document.getElementById('station-mine').onclick = stationMine;
   document.getElementById('station-search').oninput = stationFilter;
   document.getElementById('station-county').onchange = stationFilter;
+  document.getElementById('station-region').onchange = event => {
+    const region = window.STATION_MAP_CONFIG.regions?.[event.target.value];
+    if (region) stationView.map?.easeTo({center:region.center,zoom:region.zoom,duration:600});
+  };
   document.querySelectorAll('[data-station-mode]').forEach(b => { b.onclick = () => stationSetMode(b.dataset.stationMode); });
-  document.getElementById('station-reset').onclick = () => { document.getElementById('station-search').value = ''; document.getElementById('station-county').value = ''; stationFilter(); stationSetMode('2d'); if (stationView.map) stationOverview(stationView.map); };
+  document.getElementById('station-reset').onclick = () => { document.getElementById('station-search').value = ''; document.getElementById('station-county').value = ''; document.getElementById('station-region').value = ''; stationFilter(); stationSetMode('2d'); if (stationView.map) stationOverview(stationView.map); };
   document.getElementById('station-near').onclick = () => {
     if (!navigator.geolocation) { toast('此瀏覽器不支援定位，請搜尋地址'); return; }
     navigator.geolocation.getCurrentPosition(pos => {

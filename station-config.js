@@ -3,9 +3,21 @@ window.STATION_MAP_CONFIG = {
   styleUrl: 'https://tiles.openfreemap.org/styles/dark',
   buildingSource: 'openmaptiles',
   // 限制相機於臺灣周邊；遮罩以外不顯示其他國家圖資。
-  maxBounds: [[116.5, 20.2], [124, 28]],
+  // maxBounds 須容納桌面視窗的長寬比，否則 MapLibre 會強制放大而裁掉南端。
+  maxBounds: [[110, 16], [130, 32]],
+  centerBounds: [[117.9, 21.5], [122.6, 26.6]],
   overviewBounds: [[118.1, 21.7], [122.2, 26.45]],
   minZoom: 6,
+  regions: {
+    taiwan: {name:'臺灣本島',center:[120.9,23.6],zoom:7},
+    penghu: {name:'澎湖',center:[119.57,23.57],zoom:10.5},
+    kinmen: {name:'金門',center:[118.35,24.45],zoom:11},
+    matsu: {name:'馬祖',center:[119.98,26.2],zoom:10.5},
+    dongyin: {name:'東引',center:[120.49,26.37],zoom:12},
+    wuqiu: {name:'烏坵',center:[119.45,24.99],zoom:13},
+    green: {name:'綠島',center:[121.49,22.66],zoom:12},
+    orchid: {name:'蘭嶼',center:[121.55,22.05],zoom:11.5},
+  },
   // 顯示窗口並非行政疆界；保留本島、澎湖、綠島、蘭嶼、金門與馬祖。
   displayWindows: [
     [[119.1,23.9],[119.6,24.6],[121.2,25.65],[122.4,25.65],[122.5,23.5],[122,21.5],[120.1,21.5],[119.1,23],[119.1,23.9]],
