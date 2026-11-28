@@ -1,0 +1,52 @@
+#page-locations { padding-block: 24px; }
+.station-shell { background:#101e29; color:#fff7eb; border-radius:24px; padding:24px; box-shadow:0 16px 40px #14202b20; }
+.station-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+.station-heading h1 { margin:4px 0 12px; font-size:clamp(1.5rem,4vw,2rem); }
+.station-eyebrow { color:#efb983; letter-spacing:.15em; font-size:.85rem; }
+.station-tools { display:flex; gap:10px; flex-wrap:wrap; margin:16px 0; }
+.station-tools input,.station-tools select { background:#fffaf1; color:#34281f; border:1px solid #ddc9b1; border-radius:12px; padding:12px; font:inherit; min-width:0; }
+.station-tools input { flex:1; min-width:150px; }
+.station-tools button { white-space:nowrap; }
+.station-map { height:min(65vh,620px); min-height:330px; background:#20303c; border-radius:16px; isolation:isolate; z-index:0; }
+.station-mode { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.station-mode button { border:1px solid #637b8c; border-radius:24px; background:#142b3b; color:#e2eaf2; min-width:64px; padding:10px 18px; font:inherit; cursor:pointer; }
+.station-mode button[aria-pressed=true] { background:#e6b471; color:#142b3b; border-color:#ffe2ac; font-weight:700; }
+.station-mode span { color:#bdcfdb; font-size:.85rem; }
+.station-map .maplibregl-ctrl-attrib { color:#26333c; font-size:11px; }
+.station-map .maplibregl-ctrl-attrib a { color:#26333c; }
+.station-heading .btn-outline { color:#f4d8ae; border-color:#b58f66; background:transparent; }
+.station-layout { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:18px; }
+.station-list { max-height:620px; overflow:auto; }
+.station-item { display:block; width:100%; text-align:left; margin-bottom:10px; padding:16px; background:#1d303e; border:1px solid #52616b; color:#fff7eb; border-radius:14px; cursor:pointer; font:inherit; }
+.station-item:hover,.station-item[aria-pressed=true] { border-color:#ffc680; background:#304352; }
+.station-item small { display:block; margin-top:6px; color:#d5dce1; }
+.station-shell .station-notice { color:#e0d4c7; margin:12px 0; font-size:.9rem; }
+.station-pin { background:transparent; border:0; }
+.station-pin span { display:grid; place-items:center; height:34px; width:34px; border:2px solid #fff3d9; border-radius:50%; background:#cf7548; color:white; box-shadow:0 0 16px #efaf74; font-weight:bold; }
+.station-panel { margin-top:18px; padding:22px; background:#fffaf1; color:#392c23; border-radius:18px; }
+.station-panel h2 { margin-top:0; }
+.station-panel a { color:#925025; }
+.station-contribution { padding-block:18px; border-top:1px solid #e2d4c0; }
+.station-contribution p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.station-photos { display:flex; gap:10px; overflow-x:auto; padding-bottom:8px; }
+.station-photos img { width:180px; height:150px; object-fit:cover; border-radius:12px; }
+.station-form { display:grid; gap:16px; margin-top:18px; padding:22px; background:#fffaf1; color:#392c23; border-radius:18px; }
+.station-form label { display:grid; gap:7px; font-weight:600; }
+.station-form input:not([type=checkbox]),.station-form textarea { width:100%; min-width:0; padding:12px; border:1px solid #d6c6b4; border-radius:10px; font:inherit; background:white; color:#392c23; }
+.station-form input[type=checkbox] { width:20px; height:20px; flex-shrink:0; }
+.station-form .station-check { display:flex; align-items:start; font-weight:400; }
+.station-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.station-error { color:#9f2424; white-space:pre-wrap; }
+.station-form small { font-weight:400; color:#756557; }
+.station-pin-map { height:260px; }
+.station-hidden { display:none!important; }
+body:has(#page-locations:not([hidden])) .line-floating,body:has(#page-locations:not([hidden])) .side-tab { display:none; }
+.main-nav { grid-template-columns:repeat(6,1fr); }
+@media(max-width:760px) {
+  .station-shell { padding:16px; border-radius:18px; }
+  .station-layout { grid-template-columns:1fr; }
+  .station-list { max-height:230px; }
+  .station-map { height:52vh; }
+  .station-panel,.station-form { padding:16px; }
+  .main-nav a { letter-spacing:0; font-size:.85rem; }
+}

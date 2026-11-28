@@ -191,6 +191,10 @@ function formatProductSheet(sheet) {
 
 /** GET：?action=products 給網站讀商品、?action=ranking 讀已公布的每月排名；不帶參數可確認部署成功 */
 function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'stations') {
+    try { return json({ ok: true, stations: publicStations() }); }
+    catch (err) { console.error(err); return json({ ok:false, error:'站點服務尚未設定或暫時無法使用，請稍後再試' }); }
+  }
   if (e && e.parameter && e.parameter.action === 'ranking') {
     try {
       return json({ ok: true, months: publicRanking() });
@@ -372,7 +376,8 @@ function buildOrder(data) {
    Channel secret 只存在指令碼屬性，不會出現在網站或 GitHub。
    ========================================================= */
 
-const MEMBER_ACTIONS = { lineLogin, liffLogin, signup, updateMember, me, logout, myOrders, setShopee, shipmentPrize };
+const MEMBER_ACTIONS = { lineLogin, liffLogin, signup, updateMember, me, logout, myOrders, setShopee, shipmentPrize,
+  stationContent, resolveStation, saveStationPost, myStationPosts, deleteStationPost, reportStationPost };
 
 function handleMember(data) {
   const action = Object.prototype.hasOwnProperty.call(MEMBER_ACTIONS, data.action) ? MEMBER_ACTIONS[data.action] : null;
@@ -747,6 +752,209 @@ function asText(value) {
 function json(body) {
   return ContentService.createTextOutput(JSON.stringify(body))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* 站點地圖：共用地址、各自分享。執行 setupStationMap 後才啟用，既有表不變。 */
+const STATION_HEADERS = ['站點ID','店名','完整地址','地址比對鍵','緯度','經度','縣市','狀態','建立時間','更新時間'];
+const STATION_POST_HEADERS = ['分享ID','站點ID','擁有者LINE ID','公開名稱','介紹','YouTube網址','照片網址JSON','狀態','建立時間','更新時間'];
+const STATION_LOG_HEADERS = ['時間','操作者LINE ID','操作','分享ID','說明'];
+const STATION_REPORT_HEADERS = ['時間','檢舉者LINE ID','分享ID','原因','處理狀態'];
+
+function setupStationMap() {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  [['站點',STATION_HEADERS],['站點分享',STATION_POST_HEADERS],['站點操作紀錄',STATION_LOG_HEADERS],['站點檢舉',STATION_REPORT_HEADERS]].forEach(function(entry) {
+    let sheet = ss.getSheetByName(entry[0]);
+    if (sheet) { checkHeaders(sheet,entry[1]); return; }
+    sheet = ss.insertSheet(entry[0]); sheet.appendRow(entry[1]); sheet.setFrozenRows(1);
+    sheet.getRange(1,1,1,entry[1].length).setFontWeight('bold');
+  });
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('STATION_PHOTO_FOLDER_ID')) {
+    const folder = DriveApp.createFolder('龍來刮－站點公開照片');
+    props.setProperty('STATION_PHOTO_FOLDER_ID',folder.getId());
+  }
+  // 資料夾保持私人；只有會員確認要公開的照片個別設定連結分享。
+}
+function stationTable(name,headers) {
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(name);
+  if (!sheet) fail('站點後台尚未設定，請管理員執行 setupStationMap');
+  checkHeaders(sheet,headers); return sheet;
+}
+function stationRows() { return stationTable('站點',STATION_HEADERS).getDataRange().getValues().slice(1); }
+function stationPostRows() { return stationTable('站點分享',STATION_POST_HEADERS).getDataRange().getValues().slice(1); }
+function stationKey(value) {
+  // 保留樓層、巷弄及門牌差異，避免不同店家被錯誤合併。
+  return clean(value).normalize('NFKC').replace(/台/g,'臺').replace(/[\s,，、。]/g,'').toLowerCase();
+}
+function stationLocation(lat,lng) {
+  if (lat === '' || lng === '' || lat == null || lng == null) fail('請先確認地圖位置');
+  lat = Number(lat); lng = Number(lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 20 || lat > 27 || lng < 117 || lng > 123) fail('站點位置須在臺灣及離島範圍內');
+  return {lat:lat,lng:lng};
+}
+function stationPublicRow(row) {
+  return {id:String(row[0]),name:String(row[1]),address:String(row[2]),lat:Number(row[4]),lng:Number(row[5]),county:String(row[6])};
+}
+function stationPhotoList(value) {
+  try { const a = JSON.parse(value || '[]'); return Array.isArray(a) ? a.filter(function(url) { return /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w800$/.test(url); }).slice(0,5) : []; }
+  catch (error) { return []; }
+}
+function stationPublicPost(row) {
+  return { id:String(row[0]),stationId:String(row[1]),author:String(row[3]),description:String(row[4]),youtube:stationSafeYoutube(row[5]),photos:stationPhotoList(row[6]),updated:row[9] instanceof Date ? row[9].toISOString() : String(row[9]) };
+}
+function stationSafeYoutube(value) {
+  const text = clean(value);
+  // Apps Script 不依賴瀏覽器 URL 類別；限制主機、協定，不接受帳密、port 或相似網域。
+  return /^https:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[A-Za-z0-9_~.!$&'()*+,;=:@%/?#-]{0,470}$/.test(text) && text.length <= 500 ? text : '';
+}
+function stationMember(data) {
+  const lineId = findSession(clean(data.token)); const member = lineId && findMember(lineId);
+  if (!member) fail('請先登入會員', {expired:true});
+  return {lineId:lineId,member:member};
+}
+function publicStations() {
+  const cache = CacheService.getScriptCache(); const cached = cache.get('station-public-v1');
+  if (cached) return JSON.parse(cached);
+  const counts = {}; stationPostRows().forEach(function(row) { if (row[7] === '公開') counts[row[1]] = (counts[row[1]] || 0)+1; });
+  const result = stationRows().filter(function(row) { return row[0] && row[7] === '公開'; }).map(function(row) { return Object.assign(stationPublicRow(row), {count:counts[row[0]] || 0}); });
+  const text = JSON.stringify(result); if (text.length < 80000) cache.put('station-public-v1',text,60);
+  return result;
+}
+function stationContent(data) {
+  const site = stationRows().find(function(row) { return row[0] === clean(data.stationId) && row[7] === '公開'; });
+  if (!site) fail('站點不存在或已下架');
+  return {station:stationPublicRow(site),posts:stationPostRows().filter(function(row) { return row[1] === site[0] && row[7] === '公開'; }).reverse().slice(0,100).map(stationPublicPost)};
+}
+function resolveStation(data) {
+  const owner = stationMember(data);
+  const address = clean(data.address); if (address.length < 6 || address.length > 180) fail('請填寫 6～180 字的完整地址');
+  const key = stationKey(address);
+  const rows = stationRows().filter(function(row) { return row[7] === '公開'; });
+  const exact = rows.find(function(row) { return row[3] === key; });
+  if (exact) return {exact:stationPublicRow(exact),matches:[],location:null};
+  const matches = rows.filter(function(row) { return String(row[3]).includes(key) || key.includes(String(row[3])); }).slice(0,8).map(stationPublicRow);
+  const cache = CacheService.getScriptCache();
+  const rateKey = 'station-geocode-'+sha256(owner.lineId);
+  if (cache.get(rateKey)) fail('地址查詢太頻繁，請稍等 5 秒再試'); cache.put(rateKey,'1',5);
+  const response = Maps.newGeocoder().setLanguage('zh-TW').setRegion('tw').geocode(address);
+  if (response.status !== 'OK' || !response.results.length) fail('找不到此地址，請補上縣市、路名與門牌');
+  const loc = response.results[0].geometry.location; const location = stationLocation(loc.lat,loc.lng);
+  return {matches:matches,exact:null,location:location};
+}
+function myStationPosts(data) {
+  const owner = stationMember(data); const sites = stationRows();
+  return {posts:stationPostRows().filter(function(row) { return row[2] === owner.lineId && row[7] === '公開'; }).reverse().map(function(row) {
+    const site = sites.find(function(s) { return s[0] === row[1]; });
+    return Object.assign(stationPublicPost(row), {station:site ? stationPublicRow(site) : null});
+  }).filter(function(p) { return p.station; })};
+}
+function stationLog(owner,action,id,note) {
+  stationTable('站點操作紀錄',STATION_LOG_HEADERS).appendRow([new Date(),asText(owner),asText(action),asText(id),asText(note || '')]);
+}
+function stationInvalidate() { CacheService.getScriptCache().remove('station-public-v1'); }
+function stationPhotoBytes(value) {
+  if (typeof value !== 'string' || value.length > 700000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value)) fail('照片格式或容量不符，請重新選擇照片');
+  const bytes = Utilities.base64Decode(value.slice(23));
+  if (bytes.length < 4 || (bytes[0]&255) !== 255 || (bytes[1]&255) !== 216 || (bytes[2]&255) !== 255) fail('照片必須是有效的 JPEG 圖片');
+  return bytes;
+}
+function saveStationPost(data) {
+  const owner = stationMember(data);
+  if (data.consent !== true) fail('請先同意公開分享內容');
+  const id = clean(data.postId); if (!/^[\w-]{20,64}$/.test(id)) fail('分享編號無效，請重新開啟表單');
+  const name = clean(data.name),address = clean(data.address),description = clean(data.description),rawYoutube = clean(data.youtube),youtube = stationSafeYoutube(rawYoutube);
+  if (name.length > 80 || description.length > 500) fail('店名最多 80 字，介紹最多 500 字');
+  if (rawYoutube && !youtube) fail('請填寫有效的 https YouTube 頻道或影片網址');
+  const uploads = data.photos || [],keep = data.keepPhotos || [];
+  if (!Array.isArray(uploads) || !Array.isArray(keep) || uploads.length+keep.length > 5) fail('每則分享最多 5 張照片');
+  if (!uploads.length && !keep.length && !youtube) fail('請至少提供照片或 YouTube 網址');
+  const images = uploads.map(stationPhotoBytes); // 寫檔前一次檢查所有圖片，避免部分格式錯誤。
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  const created = []; let committed = false;
+  try {
+    const sheet = stationTable('站點分享',STATION_POST_HEADERS); const posts = sheet.getDataRange().getValues().slice(1);
+    const index = posts.findIndex(function(row) { return row[0] === id; }); const old = index >= 0 && posts[index];
+    if (old && old[2] !== owner.lineId) fail('只能修改自己的分享');
+    // 同一張表單重試不會重複新增或再次上傳照片。
+    if (old && !data.editing) return {postId:id,stationId:String(old[1])};
+    if (data.editing && (!old || old[7] !== '公開')) fail('原分享不存在或已移除');
+    const oldPhotos = old ? stationPhotoList(old[6]) : [];
+    if (keep.some(function(url) { return !oldPhotos.includes(url); }) || new Set(keep).size !== keep.length) fail('保留照片資料不符');
+    const logs = stationTable('站點操作紀錄',STATION_LOG_HEADERS).getDataRange().getValues().slice(1);
+    const today = Utilities.formatDate(new Date(),TIME_ZONE,'yyyy-MM-dd');
+    if (logs.filter(function(row) { return row[1] === owner.lineId && row[2] === '儲存' && row[0] instanceof Date && Utilities.formatDate(row[0],TIME_ZONE,'yyyy-MM-dd') === today; }).length >= 20) fail('每日最多儲存 20 次分享，請明天再試');
+    const sites = stationRows(); let site;
+    if (data.stationId) site = sites.find(function(row) { return row[0] === clean(data.stationId); });
+    else {
+      if (address.length < 6 || address.length > 180) fail('請填寫完整地址');
+      site = sites.find(function(row) { return row[3] === stationKey(address); });
+    }
+    if (site && site[7] !== '公開') fail('此站點已下架，請聯絡管理員');
+    if (data.stationId && !site) fail('找不到站點，請重新選擇');
+    if (old && (!site || old[1] !== site[0])) fail('修改分享時不可變更所屬站點');
+    const location = site ? stationLocation(site[4],site[5]) : stationLocation(data.lat,data.lng);
+    const now = new Date();
+    if (images.length) {
+      const folderId = PropertiesService.getScriptProperties().getProperty('STATION_PHOTO_FOLDER_ID');
+      if (!folderId) fail('照片儲存尚未設定，請管理員執行 setupStationMap');
+      const folder = DriveApp.getFolderById(folderId);
+      images.forEach(function(bytes,i) {
+        const file = folder.createFile(Utilities.newBlob(bytes,'image/jpeg',id+'-'+i+'.jpg')); created.push(file);
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);
+      });
+    }
+    if (!site) {
+      const county = address.replace(/台/g,'臺').match(/^(臺北市|新北市|桃園市|臺中市|臺南市|高雄市|基隆市|新竹市|嘉義市|新竹縣|苗栗縣|彰化縣|南投縣|雲林縣|嘉義縣|屏東縣|宜蘭縣|花蓮縣|臺東縣|澎湖縣|金門縣|連江縣)/);
+      site = [Utilities.getUuid(),asText(name),asText(address),asText(stationKey(address)),location.lat,location.lng,county ? county[0] : '', '公開',now,now];
+      stationTable('站點',STATION_HEADERS).appendRow(site);
+      // appendRow 使用純文字轉義，記憶體中的資料仍用原文。
+      site[1] = name; site[2] = address; site[3] = stationKey(address);
+    }
+    const urls = keep.concat(created.map(function(file) { return 'https://drive.google.com/thumbnail?id='+file.getId()+'&sz=w800'; }));
+    const values = [id,site[0],owner.lineId,'分享會員',description,youtube,JSON.stringify(urls),'公開',old ? old[8] : now,now];
+    const safe = values.map(function(value) { return typeof value === 'string' ? asText(value) : value; });
+    if (old) sheet.getRange(index+2,1,1,STATION_POST_HEADERS.length).setValues([safe]); else sheet.appendRow(safe);
+    SpreadsheetApp.flush(); committed = true; stationInvalidate();
+    stationLog(owner.lineId,'儲存',id,old ? '修改分享' : '新增分享');
+    oldPhotos.filter(function(url) { return !keep.includes(url); }).forEach(stationRevokePhoto);
+    return {postId:id,stationId:String(site[0])};
+  } finally {
+    if (!committed) created.forEach(function(file) { try { file.setTrashed(true); } catch (error) { console.error(error); } });
+    lock.releaseLock();
+  }
+}
+function stationRevokePhoto(url) {
+  // 只處理由伺服器讀取的本人舊照片，不接受客戶端指定任意 Drive 檔案。
+  const id = String(url).match(/thumbnail\?id=([\w-]+)&/);
+  if (!id) return;
+  try { DriveApp.getFileById(id[1]).setSharing(DriveApp.Access.PRIVATE,DriveApp.Permission.VIEW); }
+  catch (error) { console.error('撤回照片公開權限失敗：'+id[1]); }
+}
+function deleteStationPost(data) {
+  const owner = stationMember(data); const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    const sheet = stationTable('站點分享',STATION_POST_HEADERS); const rows = sheet.getDataRange().getValues().slice(1);
+    const index = rows.findIndex(function(row) { return row[0] === clean(data.postId); });
+    if (index < 0 || rows[index][2] !== owner.lineId) fail('只能移除自己的分享');
+    sheet.getRange(index+2,8).setValue('下架'); sheet.getRange(index+2,10).setValue(new Date());
+    SpreadsheetApp.flush(); stationInvalidate(); stationLog(owner.lineId,'移除',clean(data.postId),'');
+    stationPhotoList(rows[index][6]).forEach(stationRevokePhoto);
+    return {removed:true};
+  } finally { lock.releaseLock(); }
+}
+function reportStationPost(data) {
+  const owner = stationMember(data); const reason = clean(data.reason); const id = clean(data.postId);
+  if (!reason || reason.length > 200) fail('檢舉原因請填 1～200 字');
+  if (!stationPostRows().some(function(row) { return row[0] === id && row[7] === '公開'; })) fail('分享不存在或已下架');
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    const sheet = stationTable('站點檢舉',STATION_REPORT_HEADERS);
+    const existing = sheet.getDataRange().getValues().slice(1);
+    if (existing.some(function(row) { return row[1] === owner.lineId && row[2] === id && row[4] === '待處理'; })) return {reported:true};
+    const today = Utilities.formatDate(new Date(),TIME_ZONE,'yyyy-MM-dd');
+    if (existing.filter(function(row) { return row[1] === owner.lineId && row[0] instanceof Date && Utilities.formatDate(row[0],TIME_ZONE,'yyyy-MM-dd') === today; }).length >= 10) fail('每日最多檢舉 10 次');
+    sheet.appendRow([new Date(),asText(owner.lineId),asText(id),asText(reason),'待處理']); return {reported:true};
+  } finally { lock.releaseLock(); }
 }
 
 /** 舊表少了最後一欄時補上欄名（前面的欄位必須完全相同才會補，否則停止） */

@@ -2234,6 +2234,7 @@ async function loadShipmentDraw(operation, button) {
 }
 
 const PAGES = {
+  locations: renderStationMap,
   home: renderHome,
   events: renderEvents,
   products: renderProducts,

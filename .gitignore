@@ -16,3 +16,7 @@
 !/taiwan-counties-source.json
 !/build-taiwan-map.cjs
 !/test-registration.cjs
+!/station-config.js
+!/station-map.js
+!/station-map.css
+!/test-stations.cjs
