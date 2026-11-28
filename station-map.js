@@ -12,7 +12,7 @@ function stationYoutube(value) {
 function stationCreateMap(container, center, zoom, editor = false) {
   const config = window.STATION_MAP_CONFIG;
   if (!config || !window.maplibregl) throw new Error('地圖服務尚未載入，仍可使用站點清單，請稍後重試。');
-  const map = new maplibregl.Map({container, style:config.styleUrl, center, zoom, minZoom:config.minZoom || 6, maxZoom:config.maxZoom || 19, maxBounds:config.maxBounds, renderWorldCopies:false, maxPitch:65, pitch:!editor && stationView.mode === '3d' ? 55 : 0, bearing:0});
+  const map = new maplibregl.Map({container, style:config.styleUrl, center, zoom, minZoom:config.minZoom || 5, maxZoom:config.maxZoom || 19, maxBounds:config.maxBounds, renderWorldCopies:false, maxPitch:65, pitch:!editor && stationView.mode === '3d' ? 55 : 0, bearing:0});
   if (!editor) stationOverview(map, false);
   map.on('moveend', () => {
     const current = map.getCenter(); const bounded = stationConstrainCenter(current.lng,current.lat,config.centerBounds);
@@ -53,7 +53,7 @@ function stationLabelFilter(original,windows) {
   return original ? ['all',original,within] : within;
 }
 function stationOverview(map, animate = true) {
-  map.fitBounds(window.STATION_MAP_CONFIG.overviewBounds,{padding:24,bearing:0,pitch:stationView.mode === '3d' ? 55 : 0,duration:animate ? 600 : 0});
+  map.fitBounds(window.STATION_MAP_CONFIG.overviewBounds,{padding:40,bearing:0,pitch:stationView.mode === '3d' ? 55 : 0,duration:animate ? 600 : 0});
 }
 function stationDisplayMask(windows) {
   // 顯示窗口互不相交；洞的方向與外圈相反。

@@ -7,7 +7,7 @@ window.STATION_MAP_CONFIG = {
   maxBounds: [[110, 16], [130, 32]],
   centerBounds: [[117.9, 21.5], [122.6, 26.6]],
   overviewBounds: [[118.1, 21.7], [122.2, 26.45]],
-  minZoom: 6,
+  minZoom: 5,
   regions: {
     taiwan: {name:'臺灣本島',center:[120.9,23.6],zoom:7},
     penghu: {name:'澎湖',center:[119.57,23.57],zoom:10.5},

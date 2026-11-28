@@ -92,7 +92,7 @@ console.log('通過：地址共用、店名選填、會員權限、照片驗證�
 console.log('通過：平面／3D 鏡頭角度、回正北、建築顯隱與地圖座標順序。');
 clientContext.window={};vm.runInContext(fs.readFileSync('station-config.js','utf8'),clientContext);
 const config=clientContext.window.STATION_MAP_CONFIG;
-assert.equal(config.minZoom,6);assert.ok(config.maxBounds && config.overviewBounds);
+assert.equal(config.minZoom,5);assert.ok(config.maxBounds && config.overviewBounds);
 function insideWindow(point,ring) {
   let inside=false;
   for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
