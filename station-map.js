@@ -12,7 +12,8 @@ function stationYoutube(value) {
 function stationCreateMap(container, center, zoom, editor = false) {
   const config = window.STATION_MAP_CONFIG;
   if (!config || !window.maplibregl) throw new Error('地圖服務尚未載入，仍可使用站點清單，請稍後重試。');
-  const map = new maplibregl.Map({container, style:config.styleUrl, center, zoom, maxZoom:config.maxZoom || 19, maxPitch:65, pitch:!editor && stationView.mode === '3d' ? 55 : 0, bearing:0});
+  const map = new maplibregl.Map({container, style:config.styleUrl, center, zoom, minZoom:config.minZoom || 6, maxZoom:config.maxZoom || 19, maxBounds:config.maxBounds, renderWorldCopies:false, maxPitch:65, pitch:!editor && stationView.mode === '3d' ? 55 : 0, bearing:0});
+  if (!editor) stationOverview(map, false);
   map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
   map.on('load', () => {
     // 以來源圖層類型調整成深藍雷達風格，保留路名與圖資出處。
@@ -26,10 +27,27 @@ function stationCreateMap(container, center, zoom, editor = false) {
         map.setPaintProperty(layer.id,'text-halo-color','#091622');
       }
     });
+    // 覆蓋底圖與地名，避免全台／3D 視角露出其他國家的地圖。
+    // 各窗口保持不重疊，避免產生無效的 GeoJSON 洞。
+    if (config.displayWindows?.length) {
+      map.addSource('taiwan-display-mask',{type:'geojson',data:stationDisplayMask(config.displayWindows)});
+      map.addLayer({id:'taiwan-display-mask',type:'fill',source:'taiwan-display-mask',paint:{'fill-color':'#081521','fill-opacity':1,'fill-antialias':false}});
+    }
   });
   let shown = false;
   map.on('error', () => { if (!shown) { shown = true; const el = document.getElementById('station-status'); if (el) el.textContent = '部分地圖資料暫時無法載入，仍可使用站點清單。'; } });
   return map;
+}
+function stationOverview(map, animate = true) {
+  map.fitBounds(window.STATION_MAP_CONFIG.overviewBounds,{padding:24,bearing:0,pitch:stationView.mode === '3d' ? 55 : 0,duration:animate ? 600 : 0});
+}
+function stationDisplayMask(windows) {
+  // 顯示窗口互不相交；洞的方向與外圈相反。
+  const signedArea = ring => ring.reduce((sum,p,i) => { const next = ring[(i+1)%ring.length]; return sum+p[0]*next[1]-next[0]*p[1]; },0);
+  const holes = windows.map(ring => signedArea(ring) > 0 ? [...ring].reverse() : ring);
+  return {type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[
+    [[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]],...holes,
+  ]}};
 }
 function stationGeoJSON(sites) {
   return {type:'FeatureCollection',features:sites.filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lng)).map(s => ({type:'Feature',properties:{id:s.id,name:s.name || s.address},geometry:{type:'Point',coordinates:[s.lng,s.lat]}}))};
@@ -82,7 +100,7 @@ async function renderStationMap() {
   document.getElementById('station-search').oninput = stationFilter;
   document.getElementById('station-county').onchange = stationFilter;
   document.querySelectorAll('[data-station-mode]').forEach(b => { b.onclick = () => stationSetMode(b.dataset.stationMode); });
-  document.getElementById('station-reset').onclick = () => { document.getElementById('station-search').value = ''; document.getElementById('station-county').value = ''; stationFilter(); stationView.map?.easeTo({center:[121,23.7],zoom:6.5}); };
+  document.getElementById('station-reset').onclick = () => { document.getElementById('station-search').value = ''; document.getElementById('station-county').value = ''; stationFilter(); stationSetMode('2d'); if (stationView.map) stationOverview(stationView.map); };
   document.getElementById('station-near').onclick = () => {
     if (!navigator.geolocation) { toast('此瀏覽器不支援定位，請搜尋地址'); return; }
     navigator.geolocation.getCurrentPosition(pos => {

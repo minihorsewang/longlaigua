@@ -90,6 +90,23 @@ assert.equal(vm.runInContext('stationGeoJSON(sites).features[0].geometry.coordin
 for(const file of ['index.html','liff.html']) {const html=fs.readFileSync(file,'utf8');assert.match(html,/id="page-locations"/);assert.ok(html.indexOf('station-map.js')<html.indexOf('src="app.js'));}
 console.log('通過：地址共用、店名選填、會員權限、照片驗證與撤回、重送去重、檢舉去重、下架、個資隔離及原入口整合；未呼叫正式 API。');
 console.log('通過：平面／3D 鏡頭角度、回正北、建築顯隱與地圖座標順序。');
+clientContext.window={};vm.runInContext(fs.readFileSync('station-config.js','utf8'),clientContext);
+const config=clientContext.window.STATION_MAP_CONFIG;
+assert.equal(config.minZoom,6);assert.ok(config.maxBounds && config.overviewBounds);
+function insideWindow(point,ring) {
+  let inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+    const a=ring[i],b=ring[j];
+    if((a[1]>point[1])!==(b[1]>point[1]) && point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;
+  }
+  return inside;
+}
+for(const p of [[121.56,25.03],[120.3,22.63],[119.57,23.57],[121.55,22.05],[118.32,24.43],[119.94,26.15],[119.98,26.23],[120.49,26.37],[119.45,24.99]])assert.ok(config.displayWindows.some(r=>insideWindow(p,r)),'臺灣與離島應保留 '+p);
+for(const p of [[116.4,39.9],[121.47,31.23],[118.08,24.48]])assert.ok(!config.displayWindows.some(r=>insideWindow(p,r)),'其他城市不應顯示 '+p);
+clientContext.windows=config.displayWindows;
+const mask=vm.runInContext('stationDisplayMask(windows)',clientContext);
+assert.equal(mask.geometry.coordinates.length,config.displayWindows.length+1);
+console.log('通過：臺灣與離島顯示窗口、其他城市遮罩與鏡頭範圍設定。');
 
 if(process.argv.includes('--preview')) {
   // 獨立、本機限定的記憶體預覽，所有 Apps Script 呼叫均被替換，不儲存登入憑證。
