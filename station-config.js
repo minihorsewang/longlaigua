@@ -9,14 +9,14 @@ window.STATION_MAP_CONFIG = {
   overviewBounds: [[118.1, 21.7], [122.2, 26.45]],
   minZoom: 5,
   regions: {
-    taiwan: {name:'臺灣本島',center:[120.9,23.6],zoom:7},
-    penghu: {name:'澎湖',center:[119.57,23.57],zoom:10.5},
-    kinmen: {name:'金門',center:[118.35,24.45],zoom:11},
-    matsu: {name:'馬祖',center:[119.98,26.2],zoom:10.5},
-    dongyin: {name:'東引',center:[120.49,26.37],zoom:12},
-    wuqiu: {name:'烏坵',center:[119.45,24.99],zoom:13},
-    green: {name:'綠島',center:[121.49,22.66],zoom:12},
-    orchid: {name:'蘭嶼',center:[121.55,22.05],zoom:11.5},
+    taiwan: {bounds:[[120,21.8],[122.05,25.45]],name:'臺灣本島',center:[120.9,23.6],zoom:7},
+    penghu: {bounds:[[119.3,23.15],[119.75,23.85]],name:'澎湖',center:[119.57,23.57],zoom:10.5},
+    kinmen: {bounds:[[118.19,24.36],[118.52,24.58]],name:'金門',center:[118.35,24.45],zoom:11},
+    matsu: {bounds:[[119.86,25.9],[120.08,26.32]],name:'馬祖',center:[119.98,26.2],zoom:10.5},
+    dongyin: {bounds:[[120.42,26.32],[120.55,26.41]],name:'東引',center:[120.49,26.37],zoom:12},
+    wuqiu: {bounds:[[119.42,24.965],[119.49,25.015]],name:'烏坵',center:[119.45,24.99],zoom:13},
+    green: {bounds:[[121.46,22.62],[121.52,22.7]],name:'綠島',center:[121.49,22.66],zoom:12},
+    orchid: {bounds:[[121.48,21.99],[121.62,22.11]],name:'蘭嶼',center:[121.55,22.05],zoom:11.5},
   },
   // 顯示窗口並非行政疆界；保留本島、澎湖、綠島、蘭嶼、金門與馬祖。
   displayWindows: [

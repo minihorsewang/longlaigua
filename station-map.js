@@ -115,7 +115,7 @@ async function renderStationMap() {
   document.getElementById('station-county').onchange = stationFilter;
   document.getElementById('station-region').onchange = event => {
     const region = window.STATION_MAP_CONFIG.regions?.[event.target.value];
-    if (region) stationView.map?.easeTo({center:region.center,zoom:region.zoom,duration:600});
+    if (region) stationView.map?.fitBounds(region.bounds,{padding:24,maxZoom:region.zoom,duration:600,pitch:stationView.mode === '3d' ? 55 : 0,bearing:0});
   };
   document.querySelectorAll('[data-station-mode]').forEach(b => { b.onclick = () => stationSetMode(b.dataset.stationMode); });
   document.getElementById('station-reset').onclick = () => { document.getElementById('station-search').value = ''; document.getElementById('station-county').value = ''; document.getElementById('station-region').value = ''; stationFilter(); stationSetMode('2d'); if (stationView.map) stationOverview(stationView.map); };

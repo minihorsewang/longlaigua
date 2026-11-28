@@ -111,7 +111,7 @@ assert.equal(vm.runInContext('stationConstrainCenter(100,40,bounds).join(",")',c
 assert.equal(vm.runInContext('stationConstrainCenter(121,24,bounds).join(",")',clientContext),'121,24');
 assert.equal(vm.runInContext('stationLabelFilter(null,windows)[0]',clientContext),'within');
 assert.equal(vm.runInContext('stationLabelFilter(["==",["get","class"],"city"],windows)[0]',clientContext),'all');
-for(const r of Object.values(config.regions))assert.ok(config.displayWindows.some(w=>insideWindow(r.center,w)) || r.name==='馬祖','離島入口座標應位於保留窗口');
+for(const r of Object.values(config.regions)){assert.ok(config.displayWindows.some(w=>insideWindow(r.center,w)) || r.name==='馬祖','離島入口座標應位於保留窗口');assert.ok(r.bounds[0][0]<r.center[0] && r.bounds[1][0]>r.center[0] && r.bounds[0][1]<r.center[1] && r.bounds[1][1]>r.center[1],'離島範圍應涵蓋中心');}
 console.log('通過：臺灣與離島顯示窗口、其他城市遮罩與鏡頭範圍設定。');
 
 if(process.argv.includes('--preview')) {
