@@ -101,8 +101,8 @@ function insideWindow(point,ring) {
   }
   return inside;
 }
-for(const p of [[121.56,25.03],[120.3,22.63],[119.57,23.57],[121.55,22.05],[118.32,24.43],[119.94,26.15],[119.98,26.23],[120.49,26.37],[119.45,24.99]])assert.ok(config.displayWindows.some(r=>insideWindow(p,r)),'臺灣與離島應保留 '+p);
-for(const p of [[116.4,39.9],[121.47,31.23],[118.08,24.48]])assert.ok(!config.displayWindows.some(r=>insideWindow(p,r)),'其他城市不應顯示 '+p);
+for(const p of [[121.56,25.03],[120.3,22.63],[119.57,23.57],[121.55,22.05],[118.32,24.43],[118.42,24.52],[119.94,26.15],[119.98,26.23],[120.49,26.37],[119.45,24.99]])assert.ok(config.displayWindows.some(r=>insideWindow(p,r)),'臺灣與離島應保留 '+p);
+for(const p of [[116.4,39.9],[121.47,31.23],[118.08,24.48],[118.32,24.55]])assert.ok(!config.displayWindows.some(r=>insideWindow(p,r)),'其他城市不應顯示 '+p);
 clientContext.windows=config.displayWindows;
 const mask=vm.runInContext('stationDisplayMask(windows)',clientContext);
 assert.equal(mask.geometry.coordinates.length,config.displayWindows.length+1);
