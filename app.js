@@ -1324,10 +1324,16 @@ function consumeLineAttempt(returnedState) {
 
 const CHECKOUT_PAGES = ['#order', '#pickup'];
 let shipmentDrawCode = '';
+let cardClaimCredential = '';
+let cardClaimBusy = false;
+const validCardCredential = value => typeof value === 'string' && value.length <= 1500 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value);
+function cardClaimHash() { return '#card-claim?credential=' + encodeURIComponent(cardClaimCredential); }
+
 
 // 登入或註冊完成後回到原本的頁面（只允許回到結帳頁，其他一律回會員頁）
 function goAfterLogin(returnHash) {
-  const target = returnHash === '#draw' && shipmentDrawCode ? '#draw' :
+  const target = returnHash?.startsWith('#card-claim') && validCardCredential(cardClaimCredential) ? cardClaimHash() :
+    returnHash === '#draw' && shipmentDrawCode ? '#draw' :
     CHECKOUT_PAGES.includes(returnHash) ? returnHash : '#member';
   if (location.hash === target) route();
   else location.hash = target;
@@ -1336,8 +1342,9 @@ function goAfterLogin(returnHash) {
 function signIn() {
   // 只在後端與 LIFF 設定都完成後切換。官方 LIFF 網址負責開啟 LINE App。
   if (typeof APP_LINE_CONFIG !== 'undefined' && APP_LINE_CONFIG.enabled && APP_LINE_CONFIG.liffId) {
-    const target = CHECKOUT_PAGES.includes(location.hash) ? location.hash.slice(1) : 'member';
+    const target = location.hash.startsWith('#card-claim') && validCardCredential(cardClaimCredential) ? 'card-claim' : CHECKOUT_PAGES.includes(location.hash) ? location.hash.slice(1) : 'member';
     const params = new URLSearchParams({ target });
+    if (target === 'card-claim') params.set('credential', cardClaimCredential);
     // 僅傳商品編號與數量；不傳會員資料或登入憑證，金額仍由後端重算。
     const items = state.cart.map(item => ({ id: item.id, qty: item.qty }));
     if (items.length && items.length <= 50) params.set('cart', JSON.stringify(items));
@@ -1352,7 +1359,7 @@ function signIn() {
     state: crypto.randomUUID(),
     nonce: crypto.randomUUID(),
     // 從結帳頁登入的，登入完要回到結帳頁
-    returnHash: CHECKOUT_PAGES.includes(location.hash) ? location.hash : '#member',
+    returnHash: location.hash.startsWith('#card-claim') && validCardCredential(cardClaimCredential) ? cardClaimHash() : CHECKOUT_PAGES.includes(location.hash) ? location.hash : '#member',
   };
   if (!saveLineAttempt(login)) {
     toast('瀏覽器無法暫存登入資料，請使用一般 Safari 或 Chrome 再試');
@@ -1390,6 +1397,7 @@ async function handleLineCallback() {
     return true;
   }
 
+  if (login.returnHash?.startsWith('#card-claim?')) cardClaimCredential = new URLSearchParams(login.returnHash.split('?')[1]).get('credential') || '';
   state.authBusy = true;
   route();
   try {
@@ -2233,7 +2241,48 @@ async function loadShipmentDraw(operation, button) {
   }
 }
 
+// 實體中獎券：只用後端驗證過的獎項；網址內容不直接當成中獎證明。
+function renderCardClaim(_, params = new URLSearchParams()) {
+  cardClaimCredential = params.get('credential') || '';
+  const page = $('#page-card-claim');
+  page.innerHTML = '<section class="panel auth-box"><h1 class="page-title">刮卡領獎</h1><div id="card-claim-content" aria-live="polite"></div></section>';
+  const content = $('#card-claim-content');
+  if (!validCardCredential(cardClaimCredential)) { content.textContent = '領獎網址不完整，請重新掃描卡片上的 QR Code。'; return; }
+  if (state.pendingSignup) {
+    state.pendingSignup.returnHash = cardClaimHash();
+    content.innerHTML = '<p>請完成會員註冊，再確認這張刮卡的獎項。</p><a class="btn btn-primary btn-block" href="#member">完成會員註冊</a>'; return;
+  }
+  if (!currentMember() || !state.sessionToken) {
+    content.innerHTML = '<p>請使用 LINE 登入，確認這張刮卡的獎項。首次登入需完成會員註冊。</p><button class="btn-social btn-line" data-action="sign-in">'+LINE_ICON+'使用 LINE 登入領獎</button>'; return;
+  }
+  loadCardClaim('status');
+}
+async function loadCardClaim(operation) {
+  if (cardClaimBusy) return;
+  const content = $('#card-claim-content'), credential = cardClaimCredential;
+  if (!content || !validCardCredential(credential)) return;
+  cardClaimBusy = true;
+  content.textContent = operation === 'claim' ? '正在確認領取，請稍候…' : '正在查詢獎項…';
+  try {
+    const result = await callApi({action:'cardClaim', operation, credential, token:state.sessionToken});
+    if (!content.isConnected || credential !== cardClaimCredential) return;
+    if (result.status === 'already_claimed') { content.textContent = '此獎券已領取。如有疑問，請聯絡 LINE 客服。'; return; }
+    if (!['available','claimed'].includes(result.status) || !result.prize?.name) throw new Error('無法確認獎項，請重新查詢。');
+    // 序號僅供顯示；領獎權限與獎項皆由伺服器驗證，不能由前端更改。
+    let serial = '';
+    try { const bytes=Uint8Array.from(atob(credential.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));if(p[0]===2)serial=p[6]; } catch (_) {}
+    content.innerHTML = (serial ? '<p>刮卡序號：<strong>'+escapeHtml(serial)+'</strong></p>' : '') +
+      '<p>獎項：<strong>'+escapeHtml(result.prize.name)+'</strong></p>' +
+      (result.status === 'claimed' ? '<p role="status">已完成領獎登記</p><p>領獎單號：'+escapeHtml(result.claimId)+'</p><p class="note">實際交付請依店家通知；需要協助可聯絡 LINE 客服。</p>' : '<p>請核對獎項，再按下確認領取。</p><button class="btn btn-primary btn-block" data-action="claim-card">確認領取獎品</button>');
+  } catch (err) {
+    if (!content.isConnected || credential !== cardClaimCredential) return;
+    if (err.expired) clearSession();
+    content.innerHTML = '<p role="alert">'+escapeHtml(err.message)+'</p>' + (err.expired ? '<button class="btn-social btn-line" data-action="sign-in">使用 LINE 重新登入</button>' : '<button class="btn btn-light btn-block" data-action="retry-card">重新查詢領獎結果</button>');
+  } finally { cardClaimBusy = false; }
+}
+
 const PAGES = {
+  'card-claim': renderCardClaim,
   locations: renderStationMap,
   home: renderHome,
   events: renderEvents,
@@ -2331,6 +2380,8 @@ function route() {
 }
 
 const ACTIONS = {
+  'claim-card': () => loadCardClaim('claim'),
+  'retry-card': () => loadCardClaim('status'),
   'draw-shipment-prize': el => loadShipmentDraw('draw', el),
   'claim-shipment-prize': el => loadShipmentDraw('claim', el),
   'retry-shipment-prize': el => loadShipmentDraw('status', el),

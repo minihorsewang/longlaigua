@@ -124,3 +124,17 @@ if (process.argv.includes('--preview')) {
   document.addEventListener('submit',e=>{e.preventDefault();alert('此頁僅為預覽，不會建立會員');});</script></body></html>`);
 }
 
+// 領獎頁測試：以替身 API 驗證畫面與操作，不接觸正式獎券。
+(async()=>{
+ const content={innerHTML:'',textContent:'',isConnected:true};const page={innerHTML:''};let calls=[],reply={status:'available',prize:{name:'40刮刮卡2張',quantity:2}},failure=null;
+ const ctx=vm.createContext({URLSearchParams,TextDecoder,Uint8Array,atob,document:{},location:{hash:''},state:{member:null,sessionToken:null,pendingSignup:null},currentMember:()=>ctx.state.member,LINE_ICON:'',escapeHtml:s=>String(s).replace(/</g,'&lt;'),$:s=>s==='#page-card-claim'?page:content,clearSession:()=>{ctx.state.member=null;ctx.state.sessionToken=null;},callApi:async d=>{calls.push(d);if(failure)throw failure;return reply;}});
+ vm.runInContext(source.slice(source.indexOf('let cardClaimCredential'),source.indexOf('// 登入或註冊完成後'))+source.slice(source.indexOf('// 實體中獎券：'),source.indexOf('const PAGES = {')),ctx);
+ const credential=Buffer.from(JSON.stringify([2,'TEST','a'.repeat(32),'P','40刮刮卡2張',2,'40-1-28'])).toString('base64url')+'.'+'x'.repeat(43);ctx.params=new URLSearchParams({credential});
+ vm.runInContext('renderCardClaim(null,params)',ctx);assert.match(content.innerHTML,/使用 LINE 登入領獎/);assert.equal(calls.length,0);
+ ctx.state.pendingSignup={ticket:'test'};vm.runInContext('renderCardClaim(null,params)',ctx);assert.match(ctx.state.pendingSignup.returnHash,/#card-claim/);assert.match(content.innerHTML,/完成會員註冊/);
+ ctx.state.pendingSignup=null;ctx.state.member={name:'測試'};ctx.state.sessionToken='test';vm.runInContext('cardClaimCredential=params.get("credential")',ctx);await vm.runInContext('loadCardClaim("status")',ctx);assert.match(content.innerHTML,/40-1-28/);assert.match(content.innerHTML,/確認領取獎品/);assert.equal(calls.at(-1).operation,'status');
+ reply={status:'claimed',prize:{name:'40刮刮卡2張'},claimId:'CC-test'};await vm.runInContext('loadCardClaim("claim")',ctx);assert.match(content.innerHTML,/CC-test/);assert.doesNotMatch(content.innerHTML,/data-action="claim-card"/);
+ reply={status:'already_claimed'};await vm.runInContext('loadCardClaim("status")',ctx);assert.match(content.textContent,/已領取/);
+ failure={expired:true,message:'請重新登入'};await vm.runInContext('loadCardClaim("status")',ctx);assert.equal(ctx.state.sessionToken,null);assert.match(content.innerHTML,/重新登入/);
+ console.log('通過：領獎頁未登入不查券、註冊返回原券、驗證後顯示序號獎項、確認領取、已領取與過期處理。');
+})().catch(e=>{console.error(e);process.exitCode=1;});
