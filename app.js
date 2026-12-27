@@ -1326,8 +1326,8 @@ const CHECKOUT_PAGES = ['#order', '#pickup'];
 let shipmentDrawCode = '';
 let cardClaimCredential = '';
 let cardClaimBusy = false;
-const validCardCredential = value => typeof value === 'string' && value.length <= 1500 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value);
-function cardClaimHash() { return '#card-claim?credential=' + encodeURIComponent(cardClaimCredential); }
+const validCardCredential = value => typeof value === 'string' && value.length <= 1500 && (/^R3_[a-f0-9]{64}$/.test(value) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value));
+function cardClaimHash() { return '#card-claim?' + (cardClaimCredential.startsWith('R3_') ? 'code=' : 'credential=') + encodeURIComponent(cardClaimCredential); }
 
 
 // 登入或註冊完成後回到原本的頁面（只允許回到結帳頁，其他一律回會員頁）
@@ -1344,7 +1344,7 @@ function signIn() {
   if (typeof APP_LINE_CONFIG !== 'undefined' && APP_LINE_CONFIG.enabled && APP_LINE_CONFIG.liffId) {
     const target = location.hash.startsWith('#card-claim') && validCardCredential(cardClaimCredential) ? 'card-claim' : CHECKOUT_PAGES.includes(location.hash) ? location.hash.slice(1) : 'member';
     const params = new URLSearchParams({ target });
-    if (target === 'card-claim') params.set('credential', cardClaimCredential);
+    if (target === 'card-claim') params.set(cardClaimCredential.startsWith('R3_') ? 'code' : 'credential', cardClaimCredential);
     // 僅傳商品編號與數量；不傳會員資料或登入憑證，金額仍由後端重算。
     const items = state.cart.map(item => ({ id: item.id, qty: item.qty }));
     if (items.length && items.length <= 50) params.set('cart', JSON.stringify(items));
@@ -1397,7 +1397,7 @@ async function handleLineCallback() {
     return true;
   }
 
-  if (login.returnHash?.startsWith('#card-claim?')) cardClaimCredential = new URLSearchParams(login.returnHash.split('?')[1]).get('credential') || '';
+  if (login.returnHash?.startsWith('#card-claim?')) cardClaimCredential = new URLSearchParams(login.returnHash.split('?')[1]).get('code') || new URLSearchParams(login.returnHash.split('?')[1]).get('credential') || '';
   state.authBusy = true;
   route();
   try {
@@ -2243,7 +2243,7 @@ async function loadShipmentDraw(operation, button) {
 
 // 實體中獎券：只用後端驗證過的獎項；網址內容不直接當成中獎證明。
 function renderCardClaim(_, params = new URLSearchParams()) {
-  cardClaimCredential = params.get('credential') || '';
+  cardClaimCredential = params.get('code') || params.get('credential') || '';
   const page = $('#page-card-claim');
   page.innerHTML = '<section class="panel auth-box"><h1 class="page-title">刮卡領獎</h1><div id="card-claim-content" aria-live="polite"></div></section>';
   const content = $('#card-claim-content');
@@ -2269,7 +2269,7 @@ async function loadCardClaim(operation) {
     if (result.status === 'already_claimed') { content.textContent = '此獎券已領取。如有疑問，請聯絡 LINE 客服。'; return; }
     if (!['available','claimed'].includes(result.status) || !result.prize?.name) throw new Error('無法確認獎項，請重新查詢。');
     // 序號僅供顯示；領獎權限與獎項皆由伺服器驗證，不能由前端更改。
-    let serial = '';
+    let serial = result.serial || '';
     try { const bytes=Uint8Array.from(atob(credential.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));if(p[0]===2)serial=p[6]; } catch (_) {}
     content.innerHTML = (serial ? '<p>刮卡序號：<strong>'+escapeHtml(serial)+'</strong></p>' : '') +
       '<p>獎項：<strong>'+escapeHtml(result.prize.name)+'</strong></p>' +

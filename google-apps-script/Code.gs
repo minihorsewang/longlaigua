@@ -376,7 +376,7 @@ function buildOrder(data) {
    Channel secret 只存在指令碼屬性，不會出現在網站或 GitHub。
    ========================================================= */
 
-const MEMBER_ACTIONS = { lineLogin, liffLogin, signup, updateMember, me, logout, myOrders, setShopee, shipmentPrize,
+const MEMBER_ACTIONS = { lineLogin, liffLogin, signup, updateMember, me, logout, myOrders, setShopee, shipmentPrize, cardClaim,
   stationContent, resolveStation, saveStationPost, myStationPosts, deleteStationPost, reportStationPost };
 
 function handleMember(data) {
@@ -994,6 +994,8 @@ function onOpen() {
     .addItem('只匯入出貨檔（不計算）', 'importShipmentOnly')
     .addItem('使用說明', 'showRankingHelp')
     .addSeparator()
+    .addItem('初始化刮卡領獎工作表', 'setupCardClaims')
+    .addItem('開啟獨立兌獎管理表', 'openCardRegister')
     .addItem('初始化出貨抽獎工作表', 'setupShipmentPrize')
     .addItem('產生或重印出貨抽獎連結', 'issueShipmentPrizeLink')
     .addToUi();
@@ -1417,4 +1419,449 @@ function chooseShipmentPrize(ss) {
     pick -= prize.weight;
     if (pick < 0) return prize.name;
   }
+}
+
+/* 實體刮卡領獎：與出貨隨機抽獎分開；新隨機碼建立永久對照，簽發不建立領獎紀錄。 */
+const CARD_TABLES = {
+  '刮卡活動': ['活動代碼', '活動名稱', '啟用'],
+  '刮卡獎項': ['活動代碼', '獎項代碼', '獎項名稱', '刮卡張數', '啟用'],
+  '刮卡領獎紀錄': ['活動代碼', '獎券代碼', '獎項代碼', '獎項名稱', '刮卡張數', '會員編號', '領取時間', '狀態', '領獎單號'],
+};
+
+/** 只建立缺少的表，不填入範例、不覆寫既有資料，也不自動產生密鑰。 */
+function setupCardClaims() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = cardSpreadsheet_();
+    for (const name of Object.keys(CARD_TABLES)) {
+      let sheet = ss.getSheetByName(name);
+      if (!sheet) {
+        sheet = ss.insertSheet(name);
+        sheet.getRange(1, 1, 1, CARD_TABLES[name].length).setValues([CARD_TABLES[name]]);
+        sheet.setFrozenRows(1);
+      }
+      checkHeaders(sheet, CARD_TABLES[name]);
+    }
+  } finally { lock.releaseLock(); }
+}
+
+function cardRows_(name) {
+  const sheet = cardSpreadsheet_().getSheetByName(name);
+  checkHeaders(sheet, CARD_TABLES[name]);
+  return { sheet, rows: sheet.getDataRange().getValues().slice(1).filter(r => r.some(v => v !== '')) };
+}
+function cardEnabled_(value) { return value === true || value === '是'; }
+function cardId_(value) { return typeof value === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(value); }
+function cardPrize_(campaign, prize) {
+  const activities = cardRows_('刮卡活動').rows.filter(r => String(r[0]) === campaign);
+  const prizes = cardRows_('刮卡獎項').rows.filter(r => String(r[0]) === campaign && String(r[1]) === prize);
+  if (activities.length !== 1 || prizes.length !== 1) fail('活動或獎項設定不存在或重複，請聯絡店家');
+  const a = activities[0], p = prizes[0];
+  if (!cardEnabled_(a[2]) || !cardEnabled_(p[4])) fail('此活動或獎項目前未開放領取');
+  if (!String(p[2]).trim() || String(p[2]).length > 100 || !Number.isSafeInteger(Number(p[3])) || Number(p[3]) < 1) fail('獎項設定不完整，請聯絡店家');
+  return { name: String(p[2]), quantity: Number(p[3]) };
+}
+function cardSecret_() {
+  const secret = PropertiesService.getScriptProperties().getProperty('CARD_CLAIM_SIGNING_KEY');
+  if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) throw new Error('請設定 CARD_CLAIM_SIGNING_KEY：32 bytes 隨機金鑰的 64 位十六進位字串');
+  return secret;
+}
+function cardSignature_(body) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, cardSecret_(), Utilities.Charset.UTF_8)).replace(/=+$/, '');
+}
+
+/** 僅供受信任的 Apps Script 管理端呼叫；不註冊為公開 API。
+ * 呼叫者須持久保存 campaign/prize/ticket 對照；重跑必須使用相同 ticket。
+ * 回傳憑證暫不組網址，等領獎入口完成再提供正式可印刷網址。
+ */
+function issueCardCredential_(campaign, prize, ticket) {
+  if (!cardId_(campaign) || !cardId_(prize) || !/^[a-f0-9]{32}$/.test(ticket)) throw new Error('簽發參數不正確');
+  const p = cardPrize_(campaign, prize);
+  const payload = JSON.stringify([1, campaign, ticket, prize, p.name, p.quantity]);
+  const body = Utilities.base64EncodeWebSafe(payload, Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return body + '.' + cardSignature_(body);
+}
+function verifyCardCredential_(credential) {
+  if (typeof credential !== 'string' || credential.length > 1500 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(credential)) fail('領獎憑證無效，請重新掃描');
+  const parts = credential.split('.'), expected = cardSignature_(parts[0]);
+  // 固定長度比較，不因第一個不同字元提早結束。
+  let mismatch = expected.length ^ parts[1].length;
+  for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ parts[1].charCodeAt(i);
+  if (mismatch) fail('領獎憑證無效，請重新掃描');
+  let p;
+  try { p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8')); }
+  catch (_) { fail('領獎憑證無效，請重新掃描'); }
+  if (!Array.isArray(p) || !((p[0]===1&&p.length===6)||(p[0]===2&&p.length===7&&typeof p[6]==='string'&&/^\d{1,12}-\d{1,12}-\d{1,12}$/.test(p[6]))) || !cardId_(p[1]) || !/^[a-f0-9]{32}$/.test(p[2]) || !cardId_(p[3]) || typeof p[4] !== 'string' || !p[4] || p[4].length > 100 || !Number.isSafeInteger(p[5]) || p[5] < 1) fail('領獎憑證內容無效');
+  return { campaign:p[1], ticket:p[2], prize:p[3], name:p[4], quantity:p[5], serial:p[0]===2?p[6]:null };
+}
+
+/** POST action=cardClaim，operation=status 或 claim。
+ * 身分只採用現有登入憑證；不使用瀏覽器傳來的會員編號或獎項。
+ * 不使用 Cookie 驗證，故跨站表單無法代替會員送出有效操作。
+ */
+function cardClaim(data) {
+  if (!['status', 'claim'].includes(data.operation)) fail('不支援的領獎操作');
+  const lineId = typeof data.token === 'string' && findSession(data.token);
+  const member = lineId && findMember(lineId);
+  const memberCode = member && String(member.row[8] || '');
+  if (!memberCode) fail('請先登入並完成會員註冊', { expired:true });
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail('領獎人數較多，請稍後重試');
+  try {
+    // 新舊入口共用同一把鎖與同一筆獎券識別，不能各領一次。
+    const p = cardResolveEntry_(data.code || data.credential);
+    const registered = cardFindRegistered_(p);
+    const table = cardRows_('刮卡領獎紀錄');
+    const matches = table.rows.filter(r => String(r[0]) === p.campaign && String(r[1]) === p.ticket);
+    if (matches.length > 1) fail('領獎紀錄異常，請聯絡店家');
+    if (matches.length) {
+      const r = matches[0];
+      if (String(r[5]) !== memberCode) return { status:'already_claimed', message:'此獎券已領取' };
+      if (data.operation === 'claim') cardSyncRegistered_(registered,r,String(member.row[2]||memberCode));
+      return { status:'claimed', serial:p.serial, claimId:String(r[8]), prize:{id:String(r[2]),name:String(r[3]),quantity:Number(r[4])} };
+    }
+    // 已領紀錄優先回傳，後續停用不會讓成功重試變成失敗。
+    cardPrize_(p.campaign, p.prize);
+    if (registered && String(registered.row[5])!=='未領獎') fail('此序號已有兌獎註記，請聯絡店家核對');
+    const result = { status:'available', serial:p.serial, prize:{ id:p.prize, name:p.name, quantity:p.quantity } };
+    if (data.operation === 'status') return result;
+    const claimId = 'CC-' + Utilities.getUuid();
+    const claimedAt=new Date();
+    table.sheet.appendRow([asText(p.campaign), asText(p.ticket), asText(p.prize), asText(p.name), p.quantity, asText(memberCode), claimedAt, '已領取', asText(claimId)]);
+    SpreadsheetApp.flush();
+    // 正式紀錄先落表；分頁同步失敗時，同會員重試會修復顯示，不會再次發獎。
+    cardSyncRegistered_(registered,[p.campaign,p.ticket,p.prize,p.name,p.quantity,memberCode,claimedAt],String(member.row[2]||memberCode));
+    // 只建立紀錄；不增加點數、不扣庫存、不建立出貨單。
+    return { ...result, status:'claimed', claimId };
+  } finally { lock.releaseLock(); }
+}
+
+/* 中獎名單匯入與依刮數查閱。正式領獎紀錄是唯一判斷依據，分頁是可修復的顯示。 */
+// 切換時由管理員遷移工具在同一把鎖內設定；已遷移後缺少目標時停止，避免回寫舊領獎表。
+function cardSpreadsheet_() {
+  const props=PropertiesService.getScriptProperties();
+  const id=props.getProperty('CARD_DATA_SPREADSHEET_ID');
+  if (!id && props.getProperty('CARD_DATA_MIGRATED')==='yes') throw new Error('獨立兌獎試算表設定遺失，請店家檢查 CARD_DATA_SPREADSHEET_ID；不會回寫舊表');
+  return SpreadsheetApp.openById(id || SPREADSHEET_ID);
+}
+const CARD_REGISTER_HEADERS = ['刮數','中間碼','編號','中獎獎項','完整序號','兌獎狀態','領獎人','領獎日期','備註','活動代碼','獎券代碼','獎項代碼','來源檔案','來源列','匯入時間'];
+function cardNumber_(value) {
+  const s = String(value).trim();
+  if (!/^\d{1,12}$/.test(s)) fail('刮數、中間碼及編號必須為 Excel 中的非負整數，不含分隔符號');
+  const n = Number(s);
+  if (!Number.isSafeInteger(n)) fail('序號數字超出可處理範圍');
+  return String(n);
+}
+function cardSerial_(a,b,c) { return [a,b,c].map(cardNumber_).join('-'); }
+function cardTicket_(campaign, serial) { return sha256(JSON.stringify(['card-register-v1',campaign,serial])).slice(0,32); }
+function cardRegisterName_(count) { return cardNumber_(count)+'刮'; }
+function cardParseImport_(sources) {
+  const records = [], seen = new Set();
+  for (const source of sources) {
+    const rows = source.values;
+    const header = rows.length && rows[0][0]==='刮數' && rows[0][1]==='中間碼' && rows[0][2]==='編號';
+    for (let i=header?1:0; i<rows.length; i++) {
+      const row=rows[i];
+      if (row.every(v=>v==='' || v===null)) continue;
+      if (row.slice(4).some(v=>v!=='' && v!==null)) fail('工作表「'+source.name+'」第 '+(i+1)+' 列含額外資料；請提供只有 A～D 四欄的中獎原始檔，勿匯入舊兌獎登記表');
+      if (row.length<4 || row.slice(0,4).some(v=>v==='' || v===null || v===undefined)) fail('工作表「'+source.name+'」第 '+(i+1)+' 列缺少 A～D 資料');
+      const a=cardNumber_(row[0]),b=cardNumber_(row[1]),c=cardNumber_(row[2]);
+      if (Number(a)<1) fail('刮數必須大於 0');
+      const text=String(row[3]).trim();
+      const match=text.match(/^送同刮數\s*[（(]?\s*(\d+)\s*張\s*[）)]?$/);
+      if (!match || Number(match[1])<1 || !Number.isSafeInteger(Number(match[1]))) fail('工作表「'+source.name+'」第 '+(i+1)+' 列獎項「'+text+'」尚無明確對應，未匯入任何資料');
+      const serial=[a,b,c].join('-');
+      if (seen.has(serial)) fail('匯入檔案內出現重複序號：'+serial);
+      seen.add(serial);
+      records.push({a,b,c,serial,text,quantity:Number(match[1]),prize:'CARD_'+a+'_'+Number(match[1]),name:a+'刮刮卡'+Number(match[1])+'張',source:source.name,row:i+1});
+      if (records.length>10000) fail('單次最多處理 10000 筆，請拆分檔案後再匯入');
+    }
+  }
+  if (!records.length) fail('檔案內沒有中獎資料');
+  return records;
+}
+function cardRegisterRows_(sheet) {
+  checkHeaders(sheet,CARD_REGISTER_HEADERS);
+  return sheet.getDataRange().getValues().slice(1).map((row,i)=>({row,index:i+2})).filter(x=>x.row.some(v=>v!==''));
+}
+function cardFindRegistered_(p) {
+  if (!p.serial) return null; // 舊版未綁序號的券仍照舊處理。
+  const count=p.serial.split('-')[0];
+  const sheet=cardSpreadsheet_().getSheetByName(cardRegisterName_(count));
+  if (!sheet) fail('此序號尚未匯入，請聯絡店家');
+  const found=cardRegisterRows_(sheet).filter(x=>String(x.row[4])===p.serial);
+  if (found.length!==1) fail('序號資料不存在或重複，請聯絡店家');
+  const item=found[0],r=item.row;
+  if (cardSerial_(r[0],r[1],r[2])!==p.serial || String(r[9])!==p.campaign || String(r[10])!==p.ticket || String(r[11])!==p.prize) fail('領獎憑證與序號不一致');
+  return {sheet,index:item.index,row:r};
+}
+function cardSyncRegistered_(registered,claim,displayName) {
+  if (!registered) return;
+  registered.sheet.getRange(registered.index,6,1,3).setValues([['已領獎',asText(displayName || String(claim[5])),claim[6]]]);
+  SpreadsheetApp.flush();
+}
+/** 僅受信任管理端簽發 v2；序號納入簽章，前端不能替換序號。 */
+function issueRegisteredCardCredential_(campaign,serial) {
+  if (!cardId_(campaign) || !/^\d{1,12}-\d{1,12}-\d{1,12}$/.test(serial)) fail('活動或序號格式不正確');
+  const ticket=cardTicket_(campaign,serial);
+  const sheet=cardSpreadsheet_().getSheetByName(cardRegisterName_(serial.split('-')[0]));
+  if (!sheet) fail('查不到此序號');
+  const matches=cardRegisterRows_(sheet).filter(x=>String(x.row[4])===serial && String(x.row[9])===campaign);
+  if (matches.length!==1) fail('序號不存在或重複');
+  const prize=String(matches[0].row[11]);
+  const p=cardPrize_(campaign,prize);
+  cardFindRegistered_({campaign,ticket,serial,prize});
+  const body=Utilities.base64EncodeWebSafe(JSON.stringify([2,campaign,ticket,prize,p.name,p.quantity,serial]),Utilities.Charset.UTF_8).replace(/=+$/,'');
+  return body+'.'+cardSignature_(body);
+}
+/** 全檔驗證後，在與領獎相同的鎖內追加；不清空資料、不重設狀態。 */
+function cardImportRows_(campaign,sources,fileName) {
+  if (!cardId_(campaign)) fail('活動代碼請用 1～40 個英數、底線或連字號');
+  const records=cardParseImport_(sources);
+  const lock=LockService.getScriptLock();lock.waitLock(10000);
+  try {
+    const ss=cardSpreadsheet_(),activity=cardRows_('刮卡活動'),prizes=cardRows_('刮卡獎項');
+    const activities=activity.rows.filter(r=>String(r[0])===campaign);
+    if (activities.length>1) fail('活動代碼重複，請先整理設定');
+    const groups=new Map(),plannedPrizes=new Map();let skipped=0;
+    // 先檢查所有衝突，資料錯誤時不寫入；服務中斷時可重跑續匯。
+    for (const r of records) {
+      const name=cardRegisterName_(r.a);
+      if (!groups.has(name)) {
+        const sheet=ss.getSheetByName(name);
+        groups.set(name,{sheet,existing:sheet?cardRegisterRows_(sheet):[],append:[]});
+      }
+      const group=groups.get(name),existing=group.existing.filter(x=>String(x.row[4])===r.serial);
+      if (existing.length>1) fail('分頁內出現重複序號：'+r.serial);
+      if (existing.length) {
+        const e=existing[0].row;
+        if (cardSerial_(e[0],e[1],e[2])!==r.serial || String(e[3])!==r.text || String(e[9])!==campaign || String(e[10])!==cardTicket_(campaign,r.serial) || String(e[11])!==r.prize) fail('序號 '+r.serial+' 已存在，但活動或獎項不同；未覆寫原資料');
+        skipped++;
+      } else group.append.push(r);
+      const matching=prizes.rows.filter(p=>String(p[0])===campaign && String(p[1])===r.prize);
+      if (matching.length>1 || (matching.length===1&&(String(matching[0][2])!==r.name||Number(matching[0][3])!==r.quantity))) fail('獎項設定衝突：'+r.prize);
+      if (!matching.length)plannedPrizes.set(r.prize,r);
+    }
+    if (!activities.length)activity.sheet.appendRow([asText(campaign),asText(campaign),'是']);
+    for (const [id,r] of plannedPrizes)prizes.sheet.appendRow([asText(campaign),asText(id),asText(r.name),r.quantity,'是']);
+    let inserted=0;
+    for (const [name,group] of groups) {
+      let sheet=group.sheet;
+      if (!sheet) {
+        sheet=ss.insertSheet(name);
+        sheet.getRange(1,1,1,CARD_REGISTER_HEADERS.length).setValues([CARD_REGISTER_HEADERS]);sheet.setFrozenRows(1);
+        sheet.getRange(1,1,1,9).setFontWeight('bold').setBackground('#f2f2f2');
+        sheet.setColumnWidths(1,3,85);sheet.setColumnWidth(4,190);sheet.setColumnWidth(5,150);sheet.setColumnWidths(6,4,140);
+        sheet.hideColumns(10,6);
+      }
+      if (group.append.length) {
+        const now=new Date(),values=group.append.map(r=>[Number(r.a),Number(r.b),Number(r.c),asText(r.text),asText(r.serial),'未領獎','','','',asText(campaign),asText(cardTicket_(campaign,r.serial)),asText(r.prize),asText(fileName+' / '+r.source),r.row,now]);
+        sheet.getRange(sheet.getLastRow()+1,1,values.length,CARD_REGISTER_HEADERS.length).setValues(values);
+        sheet.getRange(2,8,Math.max(1,sheet.getLastRow()-1),1).setNumberFormat('yyyy/mm/dd hh:mm');inserted+=values.length;
+      }
+    }
+    SpreadsheetApp.flush();
+    const links=cardIssueLinks_(campaign,records);
+    return {inserted,skipped,total:records.length,sheets:Array.from(groups.keys()),links};
+  } finally {lock.releaseLock();}
+}
+/** 管理員選單入口：輸入 Google Drive 中 XLSX 或 Google 試算表網址。 */
+function importCardWinnerExcel() {
+  const ui=SpreadsheetApp.getUi();
+  const activity=ui.prompt('匯入中獎 Excel','輸入活動代碼（英數、底線或連字號）。新代碼會建立啟用活動；同一批重匯請使用相同代碼。',ui.ButtonSet.OK_CANCEL);
+  if(activity.getSelectedButton()!==ui.Button.OK)return;
+  const campaign=activity.getResponseText().trim();
+  if(!cardId_(campaign)){ui.alert('活動代碼格式不正確');return;}
+  const file=ui.prompt('選擇中獎檔案','請先將 Excel 上傳 Google Drive，再貼入該檔案網址或 ID。只接受 A～D 欄原始中獎名單；不支援舊版橫向多組兌獎表。',ui.ButtonSet.OK_CANCEL);
+  if(file.getSelectedButton()!==ui.Button.OK)return;
+  const input=file.getResponseText().trim(),match=input.match(/\/d\/([A-Za-z0-9_-]{20,})/)||input.match(/[?&]id=([A-Za-z0-9_-]{20,})/);
+  const id=match?match[1]:input;
+  if(!/^[A-Za-z0-9_-]{20,}$/.test(id)){ui.alert('檔案網址或 ID 不正確');return;}
+  try {
+    const result=cardImportDriveFile_(id,campaign,summary=>ui.alert('確認匯入','活動：'+campaign+'\n筆數：'+summary.total+'\n刮數分頁：'+summary.sheets.join('、')+'\n重複資料略過，既有狀態不覆寫。',ui.ButtonSet.OK_CANCEL)===ui.Button.OK);
+    if(result)ui.alert('匯入完成：新增 '+result.inserted+' 筆，略過相同資料 '+result.skipped+' 筆。\n專屬網址：新增 '+result.links.issued+' 筆、沿用 '+result.links.reused+' 筆、暫不簽發 '+result.links.pending+' 筆。\n請到獨立兌獎檔的「領獎網址」查看。網站已接上，正式印刷前請完成手機測試。');
+  } catch(e){ui.alert(e.userMessage||e.message||'匯入暫時失敗，可使用相同檔案及活動代碼重試');}
+}
+function cardImportDriveFile_(id,campaign,confirm) {
+  const file=DriveApp.getFileById(id);let temp=null,sourceId=id;
+  if(file.getMimeType()!==MimeType.GOOGLE_SHEETS) {
+    if(!/\.xlsx$/i.test(file.getName()))fail('請使用 XLSX 或 Google 試算表');
+    const converted=Drive.Files.create({name:'（暫存中獎匯入）'+file.getName(),mimeType:MimeType.GOOGLE_SHEETS},file.getBlob());sourceId=temp=converted.id;
+  }
+  try {
+    const source=SpreadsheetApp.openById(sourceId);
+    const sources=source.getSheets().map(sheet=>({name:sheet.getName(),values:sheet.getDataRange().getValues()}));
+    const records=cardParseImport_(sources);
+    if(confirm&&!confirm({total:records.length,sheets:Array.from(new Set(records.map(r=>cardRegisterName_(r.a))))}))return null;
+    return cardImportRows_(campaign,sources,file.getName());
+  } finally {if(temp)DriveApp.getFileById(temp).setTrashed(true);}
+}
+
+
+/** 原訂單後台保留匯入選單；兌獎資料另外存放，不建立第二套鎖或登入系統。 */
+function openCardRegister() {
+  const ss=cardSpreadsheet_();
+  const html=HtmlService.createHtmlOutput('<p>兌獎管理資料表</p><p><a target="_blank" rel="noopener" href="'+ss.getUrl()+'">開啟龍來刮兌獎管理</a></p>');
+  SpreadsheetApp.getUi().showModalDialog(html,'開啟兌獎管理表');
+}
+
+
+/** 僅在持有 ScriptLock 的匯入流程執行。網址含可領獎憑證，僅限管理員存取。
+ * 使用 fragment 避免兌獎碼進入一般伺服器請求；舊入口驗章，新入口查永久對照。
+ * 分開儲存網址，不改既有 A～O 欄；重匯沿用已簽發內容。
+ */
+const CARD_LINK_HEADERS=['活動代碼','完整序號','獎項代碼','獎項名稱','刮卡張數','專屬網址','簽發時間','入口狀態'];
+const CARD_CLAIM_URL_BASE='https://minihorsewang.github.io/longlaigua/';
+// 永久對照表不是匯出清單；清空「領獎網址」後仍須保留本表。
+const CARD_CODE_SHEET='兌獎碼對照';
+const CARD_CODE_HEADERS=['隨機兌獎碼','活動代碼','完整序號','獎券代碼','獎項代碼','建立時間'];
+function cardCodeRows_() {
+  const sheet=cardSpreadsheet_().getSheetByName(CARD_CODE_SHEET);
+  if(!sheet)return {sheet:null,rows:[]};
+  checkHeaders(sheet,CARD_CODE_HEADERS);
+  return {sheet,rows:sheet.getDataRange().getValues().slice(1)};
+}
+function cardResolveEntry_(entry) {
+  if(typeof entry!=='string' || !/^R3_[a-f0-9]{64}$/.test(entry))return verifyCardCredential_(entry);
+  const found=cardCodeRows_().rows.filter(r=>String(r[0])===entry);
+  if(found.length!==1)fail('兌獎碼不存在或資料異常，請重新掃描或聯絡店家');
+  const r=found[0],p={campaign:String(r[1]),serial:String(r[2]),ticket:String(r[3]),prize:String(r[4])};
+  // 不採用網址上的序號／獎品，且仍核對原始登記表。
+  cardFindRegistered_(p);
+  const table=cardRows_('刮卡獎項').rows.filter(x=>String(x[0])===p.campaign&&String(x[1])===p.prize);
+  if(table.length!==1)fail('獎項設定不存在或重複，請聯絡店家');
+  p.name=String(table[0][2]);p.quantity=Number(table[0][3]);
+  if(!p.name.trim()||p.name.length>100||!Number.isSafeInteger(p.quantity)||p.quantity<1)fail('獎項設定不完整');
+  return p;
+}
+/** 僅在匯入既有 ScriptLock 內呼叫；重匯沿用碼，不變動領獎紀錄。 */
+function cardIssueRandomCode_(campaign,serial) {
+  const ticket=cardTicket_(campaign,serial),table=cardCodeRows_();
+  const found=table.rows.filter(r=>String(r[1])===campaign&&String(r[2])===serial);
+  if(found.length>1)fail('兌獎碼對照重複，請聯絡店家');
+  if(found.length){cardResolveEntry_(String(found[0][0]));return String(found[0][0]);}
+  const sheet=cardSpreadsheet_().getSheetByName(cardRegisterName_(serial.split('-')[0]));
+  if(!sheet)fail('查不到此序號');
+  const registered=cardRegisterRows_(sheet).filter(x=>String(x.row[4])===serial&&String(x.row[9])===campaign);
+  if(registered.length!==1)fail('序號不存在或重複');
+  const prize=String(registered[0].row[11]);cardPrize_(campaign,prize);cardFindRegistered_({campaign,serial,ticket,prize});
+  let code;
+  do {code='R3_'+Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');}
+  while(table.rows.some(r=>String(r[0])===code));
+  let codes=table.sheet;
+  if(!codes){codes=cardSpreadsheet_().insertSheet(CARD_CODE_SHEET);codes.getRange(1,1,1,CARD_CODE_HEADERS.length).setValues([CARD_CODE_HEADERS]);codes.setFrozenRows(1);}
+  codes.appendRow([code,asText(campaign),asText(serial),asText(ticket),asText(prize),new Date()]);
+  SpreadsheetApp.flush();return code;
+}
+function cardIssueLinks_(campaign,records) {
+  const ss=cardSpreadsheet_();let sheet=ss.getSheetByName('領獎網址');
+  if(!sheet){sheet=ss.insertSheet('領獎網址');sheet.getRange(1,1,1,CARD_LINK_HEADERS.length).setValues([CARD_LINK_HEADERS]);sheet.setFrozenRows(1);}
+  checkHeaders(sheet,CARD_LINK_HEADERS);
+  const rows=sheet.getDataRange().getValues().slice(1);let issued=0,reused=0,pending=0;
+  for(const r of records){
+    const found=rows.filter(x=>String(x[0])===campaign&&String(x[1])===r.serial);
+    if(found.length>1)fail('領獎網址出現重複序號，請聯絡管理員：'+r.serial);
+    if(found.length){
+      const old=found[0],legacy=CARD_CLAIM_URL_BASE+'#card-claim?credential=',simple=CARD_CLAIM_URL_BASE+'#card-claim?code=';
+      const prefix=String(old[5]).startsWith(simple)?simple:legacy;
+      if(!String(old[5]).startsWith(prefix))fail('既有領獎網址格式不符，未覆寫：'+r.serial);
+      const p=cardResolveEntry_(String(old[5]).slice(prefix.length));
+      if(p.campaign!==campaign||p.serial!==r.serial||p.ticket!==cardTicket_(campaign,r.serial)||p.prize!==r.prize||p.name!==r.name||p.quantity!==r.quantity||String(old[2])!==p.prize||String(old[3])!==p.name||Number(old[4])!==p.quantity)fail('既有領獎網址與獎項不符，未覆寫：'+r.serial);
+      reused++;continue;
+    }
+    // 停用設定不被重匯重新啟用，也不替停用活動簽發新券。
+    const a=cardRows_('刮卡活動').rows.filter(x=>String(x[0])===campaign);
+    const prizes=cardRows_('刮卡獎項').rows.filter(x=>String(x[0])===campaign&&String(x[1])===r.prize);
+    if(a.length===1&&!cardEnabled_(a[0][2])||prizes.length===1&&!cardEnabled_(prizes[0][4])){pending++;continue;}
+    const code=cardIssueRandomCode_(campaign,r.serial);
+    const row=[asText(campaign),asText(r.serial),asText(r.prize),asText(r.name),r.quantity,CARD_CLAIM_URL_BASE+'#card-claim?code='+code,new Date(),'簡化兌獎碼，請保留兌獎碼對照表'];
+    sheet.appendRow(row);rows.push(row);issued++;
+  }
+  SpreadsheetApp.flush();return {issued,reused,pending};
+}
+
+/** 新兌獎管理表的資料庫入口；沿用本專案屬性與同一把 ScriptLock。 */
+function importCardWinnerExcelFromRegister() {
+  const active=SpreadsheetApp.getActiveSpreadsheet();
+  if(!active || active.getId()!==cardSpreadsheet_().getId()) throw new Error("請從龍來刮－刮卡兌獎管理的選單執行匯入");
+  return importCardWinnerExcel();
+}
+
+
+// 匯入預覽只保存本程式建立的私人轉檔，確認前不寫正式名單。
+const CARD_PREVIEW_PREFIX='CARD_IMPORT_PREVIEW:';
+const CARD_UPLOAD_MAX=5*1024*1024;
+function cardRequireRegister_() {
+  const active=SpreadsheetApp.getActiveSpreadsheet();
+  if(!active || active.getId()!==cardSpreadsheet_().getId()) throw new Error('請從龍來刮－刮卡兌獎管理執行匯入');
+}
+function cardPreviewOwner_(){return Session.getTemporaryActiveUserKey();}
+function cardPreviewSources_(id){return SpreadsheetApp.openById(id).getSheets().map(s=>({name:s.getName(),values:s.getDataRange().getValues()}));}
+function cardDiscardPreview_(key,record){
+  // 只清除由伺服器保存的自建轉檔 ID，絕不採用前端傳來的檔案 ID 刪檔。
+  DriveApp.getFileById(record.sourceId).setTrashed(true);
+  PropertiesService.getScriptProperties().deleteProperty(key);
+}
+function cardCleanupPreviews_(){
+  const props=PropertiesService.getScriptProperties(),all=props.getProperties(),now=Date.now();
+  for(const key of Object.keys(all).filter(k=>k.startsWith(CARD_PREVIEW_PREFIX))){
+    try {const r=JSON.parse(all[key]);if(r.expiresAt<now)cardDiscardPreview_(key,r);}catch(e){/* 暫存清理失敗不刪來源，也不阻擋其他預覽。 */}
+  }
+}
+function cardCreatePreview_(campaign,name,sourceId){
+  let saved=false;
+  try {
+    const sources=cardPreviewSources_(sourceId),records=cardParseImport_(sources),prizes={};
+    for(const r of records)prizes[r.name]=(prizes[r.name]||0)+1;
+    const ticket=Utilities.getUuid(),record={campaign,name,sourceId,owner:cardPreviewOwner_(),expiresAt:Date.now()+15*60*1000,hash:sha256(JSON.stringify(sources))};
+    PropertiesService.getScriptProperties().setProperty(CARD_PREVIEW_PREFIX+ticket,JSON.stringify(record));saved=true;
+    return {ticket,campaign,fileName:name,total:records.length,sheets:Array.from(new Set(records.map(r=>cardRegisterName_(r.a)))),prizes:Object.keys(prizes).map(name=>({name,count:prizes[name]})),serials:records.slice(0,10).map(r=>r.serial)};
+  } finally {if(!saved)DriveApp.getFileById(sourceId).setTrashed(true);}
+}
+/** 程式庫管理端：表單檔案 Blob，非公開網站 API。 */
+function previewCardWinnerUpload(campaign,blob){
+  cardRequireRegister_();if(!cardId_(campaign))fail('活動代碼請用 1～40 個英數、底線或連字號');
+  if(!blob || typeof blob.getBytes!=='function' || !/\.xlsx$/i.test(blob.getName()))fail('請選擇 .xlsx 格式的 Excel');
+  const bytes=blob.getBytes();
+  if(bytes.length<4 || bytes.length>CARD_UPLOAD_MAX)fail('Excel 必須非空白，且檔案大小不可超過 5 MB');
+  if((bytes[0]&255)!==80 || (bytes[1]&255)!==75 || (bytes[2]&255)!==3 || (bytes[3]&255)!==4)fail('檔案不是有效的 XLSX，請重新另存為 .xlsx');
+  cardCleanupPreviews_();
+  const file=Drive.Files.create({name:'（暫存中獎預覽）'+blob.getName(),mimeType:MimeType.GOOGLE_SHEETS},blob);
+  return cardCreatePreview_(campaign,blob.getName(),file.id);
+}
+/** Drive 路徑也建立私人副本，防止預覽後原檔被改、或清理時刪掉原檔。 */
+function previewCardWinnerDrive(campaign,input){
+  cardRequireRegister_();if(!cardId_(campaign))fail('活動代碼格式不正確');
+  input=String(input||'').trim();const match=input.match(/\/d\/([A-Za-z0-9_-]{20,})/)||input.match(/[?&]id=([A-Za-z0-9_-]{20,})/),id=match?match[1]:input;
+  if(!/^[A-Za-z0-9_-]{20,}$/.test(id))fail('Google Drive 檔案網址或 ID 不正確，請勿貼資料夾網址');
+  const original=DriveApp.getFileById(id);let copy;
+  if(original.getMimeType()===MimeType.GOOGLE_SHEETS){cardCleanupPreviews_();copy=original.makeCopy('（暫存中獎預覽）'+original.getName());}
+  else {
+    if(!/\.xlsx$/i.test(original.getName()))fail('請提供 XLSX 或 Google 試算表');
+    if(original.getSize()>CARD_UPLOAD_MAX)fail('Excel 檔案大小不可超過 5 MB');
+    cardCleanupPreviews_();copy=Drive.Files.create({name:'（暫存中獎預覽）'+original.getName(),mimeType:MimeType.GOOGLE_SHEETS},original.getBlob());
+  }
+  return cardCreatePreview_(campaign,original.getName(),typeof copy.getId==='function'?copy.getId():copy.id);
+}
+function cardGetPreview_(ticket){
+  if(typeof ticket!=='string'||!/^[A-Za-z0-9-]{20,80}$/.test(ticket))fail('預覽資料無效，請重新選檔');
+  const key=CARD_PREVIEW_PREFIX+ticket,raw=PropertiesService.getScriptProperties().getProperty(key);
+  if(!raw)fail('預覽已結束，請重新選檔；如剛才已確認匯入，請先查看資料表');
+  const record=JSON.parse(raw);
+  if(record.owner!==cardPreviewOwner_())fail('預覽不屬於目前帳號，請重新選檔');
+  if(record.expiresAt<Date.now()){cardDiscardPreview_(key,record);fail('預覽超過 15 分鐘，請重新選檔');}
+  return {key,record};
+}
+function confirmCardWinnerPreview(ticket){
+  cardRequireRegister_();const {key,record}=cardGetPreview_(ticket);
+  const sources=cardPreviewSources_(record.sourceId);
+  if(sha256(JSON.stringify(sources))!==record.hash)fail('預覽檔案內容已變更，請取消後重新選檔');
+  // 匯入本體仍使用同一專案 ScriptLock，與網站領獎互斥，重送亦去重。
+  const result=cardImportRows_(record.campaign,sources,record.name);
+  let warning='';try{cardDiscardPreview_(key,record);}catch(e){warning='匯入已完成，暫存清理稍後會重試。';}
+  return {...result,warning};
+}
+function cancelCardWinnerPreview(ticket){
+  cardRequireRegister_();const {key,record}=cardGetPreview_(ticket);cardDiscardPreview_(key,record);return {cancelled:true};
 }

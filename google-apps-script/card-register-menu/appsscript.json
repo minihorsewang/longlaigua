@@ -1,0 +1,20 @@
+{
+  "timeZone": "Etc/GMT-8",
+  "dependencies": {
+    "libraries": [
+      {
+        "userSymbol": "LonglaiBackend",
+        "version": "20",
+        "libraryId": "1dwZipe6udptjPKeD2q1dwUUEHai366dtLaKUeq8AXopD9OEYG6NZPDDj",
+        "developmentMode": false
+      }
+    ]
+  },
+  "exceptionLogging": "STACKDRIVER",
+  "runtimeVersion": "V8",
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/script.container.ui"
+  ]
+}

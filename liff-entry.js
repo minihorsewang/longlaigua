@@ -34,7 +34,7 @@ async function startLiffMember() {
     const params = new URLSearchParams(location.search);
     const drawCode = params.get('draw') || '';
     if (/^[a-f0-9]{32}$/.test(drawCode)) shipmentDrawCode = drawCode;
-    const receivedCredential = params.get('credential') || '';
+    const receivedCredential = params.get('code') || params.get('credential') || '';
     if (validCardCredential(receivedCredential)) cardClaimCredential = receivedCredential;
     const returnHash = validCardCredential(cardClaimCredential) ? cardClaimHash() : shipmentDrawCode ? '#draw' :
       ['order', 'pickup'].includes(params.get('target')) ? '#' + params.get('target') : '#member';

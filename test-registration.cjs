@@ -133,6 +133,10 @@ if (process.argv.includes('--preview')) {
  vm.runInContext('renderCardClaim(null,params)',ctx);assert.match(content.innerHTML,/使用 LINE 登入領獎/);assert.equal(calls.length,0);
  ctx.state.pendingSignup={ticket:'test'};vm.runInContext('renderCardClaim(null,params)',ctx);assert.match(ctx.state.pendingSignup.returnHash,/#card-claim/);assert.match(content.innerHTML,/完成會員註冊/);
  ctx.state.pendingSignup=null;ctx.state.member={name:'測試'};ctx.state.sessionToken='test';vm.runInContext('cardClaimCredential=params.get("credential")',ctx);await vm.runInContext('loadCardClaim("status")',ctx);assert.match(content.innerHTML,/40-1-28/);assert.match(content.innerHTML,/確認領取獎品/);assert.equal(calls.at(-1).operation,'status');
+ const simpleCode='R3_'+'a'.repeat(64);ctx.params=new URLSearchParams({code:simpleCode});
+ ctx.state.pendingSignup={ticket:'simple-test'};vm.runInContext('renderCardClaim(null,params)',ctx);assert.equal(ctx.state.pendingSignup.returnHash,'#card-claim?code='+simpleCode);
+ ctx.state.pendingSignup=null;reply={status:'available',serial:'60-9-901',prize:{name:'60刮刮卡2張',quantity:2}};
+ await vm.runInContext('loadCardClaim("status")',ctx);assert.equal(calls.at(-1).credential,simpleCode);assert.match(content.innerHTML,/60-9-901/);assert.match(content.innerHTML,/60刮刮卡2張/);
  reply={status:'claimed',prize:{name:'40刮刮卡2張'},claimId:'CC-test'};await vm.runInContext('loadCardClaim("claim")',ctx);assert.match(content.innerHTML,/CC-test/);assert.doesNotMatch(content.innerHTML,/data-action="claim-card"/);
  reply={status:'already_claimed'};await vm.runInContext('loadCardClaim("status")',ctx);assert.match(content.textContent,/已領取/);
  failure={expired:true,message:'請重新登入'};await vm.runInContext('loadCardClaim("status")',ctx);assert.equal(ctx.state.sessionToken,null);assert.match(content.innerHTML,/重新登入/);
