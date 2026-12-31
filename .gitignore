@@ -21,3 +21,7 @@
 !/station-map.css
 !/test-stations.cjs
 !/test-card-claims.cjs
+!/build-pages.cjs
+!/_headers
+!/robots.txt
+!/sitemap.xml
