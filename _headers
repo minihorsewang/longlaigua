@@ -1,0 +1,16 @@
+# 正式品牌首頁可收錄；測試主機與預覽部署繼續禁止收錄。
+https://longlaigua.pages.dev/*
+  X-Robots-Tag: noindex
+
+https://:deployment.longlaigua.pages.dev/*
+  X-Robots-Tag: noindex
+
+# 登入／領獎入口維持可存取，但不出現在搜尋結果。
+/liff
+  X-Robots-Tag: noindex
+
+/liff.html
+  X-Robots-Tag: noindex
+
+/404.html
+  X-Robots-Tag: noindex
