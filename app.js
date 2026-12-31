@@ -13,7 +13,9 @@ const ORDER_API_URL = 'https://script.google.com/macros/s/AKfycbxTGhvRYtE21u79IU
 // redirectUri 要和 LINE 後台的 Callback URL 一字不差，所以只有正式網站能登入
 const LINE_LOGIN = {
   channelId: '2011980723',
-  redirectUri: 'https://minihorsewang.github.io/longlaigua/',
+  // 保留舊站回傳；新站使用品牌網址。
+  redirectUri: location.origin + location.pathname === 'https://minihorsewang.github.io/longlaigua/'
+    ? 'https://minihorsewang.github.io/longlaigua/' : 'https://goldmonkey.royalcard.tw/',
 };
 
 /* =========================================================
@@ -1401,7 +1403,7 @@ async function handleLineCallback() {
   state.authBusy = true;
   route();
   try {
-    const result = await callApi({ action: 'lineLogin', code: params.get('code'), nonce: login.nonce });
+    const result = await callApi({ action: 'lineLogin', code: params.get('code'), nonce: login.nonce, redirectUri: LINE_LOGIN.redirectUri });
     if (result.needSignup) {
       state.pendingSignup = { ticket: result.ticket, name: result.lineName, returnHash: login.returnHash };
       state.authBusy = false;
