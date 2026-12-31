@@ -347,7 +347,7 @@ function renderHome() {
       <div class="cat-hero-copy">
         <span class="cat-eyebrow">金猴刮 · LUCKY SCRATCH</span>
         <h1 id="cat-hero-title">金猴刮，<br>把<span>好運刮出來。</span></h1>
-        <p>金猴刮（原龍來刮）提供娃娃機刮刮卡商品資訊、活動與站點查詢，並支援 LINE 會員服務。<br>原有 QR Code 仍可使用。</p>
+        <p>金猴刮提供娃娃機刮刮卡商品資訊、活動與站點查詢，並支援 LINE 會員服務。<br>原有 QR Code 仍可使用。</p>
         <div class="actions"><a class="btn btn-primary" href="#products">逛逛好運商品 ↗</a></div>
         <div class="cat-hero-note">貓貓迎春 <span>✦</span> 蔚藍海洋 <span>✦</span> 每天都有小期待</div>
       </div>
