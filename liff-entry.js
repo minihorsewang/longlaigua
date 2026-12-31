@@ -31,6 +31,14 @@ async function startLiffMember() {
     }
     const idToken = liff.getIDToken();
     if (!idToken) throw new Error('未取得 LINE 身分證明，請確認 LIFF 已設定 openid 權限。');
+    // 外部瀏覽器可能仍有有效的 LIFF 登入狀態，但 ID token 已超過一小時。
+    // 到期只觸發重新登入，不採用前端解析結果作為身分或領獎證明。
+    const tokenInfo = liff.getDecodedIDToken();
+    if (!liff.isInClient() && tokenInfo && Number(tokenInfo.exp) * 1000 <= Date.now()) {
+      liff.logout();
+      liff.login({ redirectUri: location.origin + location.pathname + location.search });
+      return;
+    }
     const params = new URLSearchParams(location.search);
     const drawCode = params.get('draw') || '';
     if (/^[a-f0-9]{32}$/.test(drawCode)) shipmentDrawCode = drawCode;
